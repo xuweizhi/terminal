@@ -16,6 +16,7 @@ Author(s):
 
 #pragma once
 
+#include <filesystem>
 #include "IDynamicProfileGenerator.h"
 
 namespace winrt::Microsoft::Terminal::Settings::Model
@@ -28,11 +29,9 @@ namespace winrt::Microsoft::Terminal::Settings::Model
         std::wstring_view GetIcon() const noexcept override;
         void GenerateProfiles(std::vector<winrt::com_ptr<implementation::Profile>>& profiles) const override;
 
-    private:
-        static const std::wregex _configKeyValueRegex;
+        static void DiscoverHosts(const std::filesystem::path& configPath, std::vector<std::wstring>& hostNames) noexcept;
 
+    private:
         static bool _tryFindSshExePath(std::wstring& sshExePath) noexcept;
-        static bool _tryParseConfigKeyValue(const std::wstring_view& line, std::wstring& key, std::wstring& value) noexcept;
-        static void _getHostNamesFromConfigFile(const std::wstring_view& configPath, std::vector<std::wstring>& hostNames) noexcept;
     };
 };
