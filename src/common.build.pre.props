@@ -181,6 +181,14 @@
       <TargetMachine>MachineX86</TargetMachine>
     </Lib>
   </ItemDefinitionGroup>
+  <!-- Same workaround for x64: the VS 2026 Windows Store x64 Platform.Common.props
+       sets TargetMachine for Link/ImpLib but not for Lib, so lib.exe falls back
+       to X86 and fails with LNK1112 when the inputs are x64 objects. -->
+  <ItemDefinitionGroup Condition="'$(Platform)'=='x64'">
+    <Lib>
+      <TargetMachine>MachineX64</TargetMachine>
+    </Lib>
+  </ItemDefinitionGroup>
 
   <!-- For Debug ONLY -->
   <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
