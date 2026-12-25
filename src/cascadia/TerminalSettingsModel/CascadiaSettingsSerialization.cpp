@@ -16,6 +16,8 @@
 #include "VisualStudioGenerator.h"
 #include "WslDistroGenerator.h"
 #include "SshHostGenerator.h"
+#include "ConnectionProfileGenerator.h"
+#include "ConnectionStore.h"
 
 #include "ApplicationState.h"
 #include "DefaultTerminal.h"
@@ -223,6 +225,9 @@ void SettingsLoader::GenerateProfiles()
     generateProfiles(WslDistroGenerator{});
     generateProfiles(AzureCloudShellGenerator{});
     generateProfiles(VisualStudioGenerator{});
+    // User connections are private to this settings directory. Do not publish
+    // their environment as an extension package below.
+    generateProfiles(ConnectionProfileGenerator{});
     if constexpr (Feature_DynamicSSHProfiles::IsEnabled())
     {
         sshProfilesGenerated = generateProfiles(SshHostGenerator{});
@@ -1093,6 +1098,13 @@ void SettingsLoader::_addUserProfileParent(const winrt::com_ptr<implementation::
     {
         // If inserted is false, we got a matching user profile with identical GUID.
         // --> The generated profile is a parent of the existing user profile.
+        if (profile->Source() == TerminalConnections::source && it->second->Source() == TerminalConnections::source)
+        {
+            // Dynamic profile names are copied into settings.json on first
+            // load. A rename or move in connections.json must take precedence
+            // over that snapshot. Keep the user's other profile customizations.
+            it->second->ClearName();
+        }
         it->second->AddLeastImportantParent(profile);
     }
     else

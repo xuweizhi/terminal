@@ -91,6 +91,9 @@
     <Page Include="MinMaxCloseControl.xaml">
       <Filter>controls</Filter>
     </Page>
+    <Page Include="ConnectionSidebar.xaml">
+      <Filter>controls</Filter>
+    </Page>
     <Page Include="TabRowControl.xaml">
       <Filter>controls</Filter>
     </Page>

@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 #include "pch.h"
+#include "../TerminalSettingsModel/ConnectionStore.h"
 
 #include "../TerminalSettingsModel/ColorScheme.h"
 #include "../TerminalSettingsModel/CascadiaSettings.h"
@@ -19,6 +20,27 @@ namespace SettingsModelUnitTests
     class ProfileTests : public JsonTestClass
     {
         TEST_CLASS(ProfileTests);
+
+        TEST_METHOD(ConnectionProfiles)
+        {
+            using namespace TerminalConnections;
+            VERIFY_IS_TRUE(validAlias(L"prod-01.example"));
+            VERIFY_IS_FALSE(validAlias(L"-oProxyCommand"));
+            VERIFY_IS_FALSE(validAlias(L"prod foo"));
+            VERIFY_IS_FALSE(validAlias(L"prod%PATH%"));
+            VERIFY_IS_TRUE(matches(L"生产 / Project One", L"生pjo"));
+            VERIFY_IS_FALSE(matches(L"Project", L"tx"));
+            JsonObject item;
+            JsonObject group;
+            put(group, L"directory", LR"(C:\项目 dir)");
+            VERIFY_IS_TRUE(effective(item, group, L"directory") == LR"(C:\项目 dir)");
+            put(item, L"directory", L"D:\\");
+            VERIFY_IS_TRUE(effective(item, group, L"directory") == L"D:\\");
+            put(item, L"directory", L"");
+            VERIFY_IS_TRUE(effective(item, group, L"directory") == LR"(C:\项目 dir)");
+            VERIFY_IS_TRUE(validEnvironment(L"FOO=one=two\nBAR=中文"));
+            VERIFY_IS_FALSE(validEnvironment(L"NO_VALUE"));
+        }
 
         TEST_METHOD(ProfileGeneratesGuid);
         TEST_METHOD(LayerProfileProperties);

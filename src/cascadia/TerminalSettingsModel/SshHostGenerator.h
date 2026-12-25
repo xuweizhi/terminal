@@ -30,8 +30,6 @@ namespace winrt::Microsoft::Terminal::Settings::Model
         void GenerateProfiles(std::vector<winrt::com_ptr<implementation::Profile>>& profiles) const override;
 
         static void DiscoverHosts(const std::filesystem::path& configPath, std::vector<std::wstring>& hostNames) noexcept;
-
-    private:
-        static bool _tryFindSshExePath(std::wstring& sshExePath) noexcept;
+        static bool TryFindSshExePath(std::wstring& sshExePath) noexcept;
     };
 };

@@ -18,6 +18,9 @@
     <ClCompile Include="WslDistroGenerator.cpp">
       <Filter>profileGeneration</Filter>
     </ClCompile>
+    <ClCompile Include="ConnectionProfileGenerator.cpp">
+      <Filter>profileGeneration</Filter>
+    </ClCompile>
     <ClCompile Include="SshHostGenerator.cpp">
       <Filter>profileGeneration</Filter>
     </ClCompile>
@@ -60,6 +63,12 @@
       <Filter>profileGeneration</Filter>
     </ClInclude>
     <ClInclude Include="WslDistroGenerator.h">
+      <Filter>profileGeneration</Filter>
+    </ClInclude>
+    <ClInclude Include="ConnectionStore.h">
+      <Filter>profileGeneration</Filter>
+    </ClInclude>
+    <ClInclude Include="ConnectionProfileGenerator.h">
       <Filter>profileGeneration</Filter>
     </ClInclude>
     <ClInclude Include="SshHostGenerator.h">

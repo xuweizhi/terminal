@@ -6,6 +6,7 @@
 #include <set>
 
 #include "SshHostGenerator.h"
+#include "ConnectionStore.h"
 #include "../../inc/DefaultSettings.h"
 
 #include "DynamicProfileUtils.h"
@@ -41,7 +42,7 @@ winrt::hstring _getProfileCommandLine(const std::wstring_view& sshExePath, const
     return til::hstring_format(FMT_COMPILE(LR"("{0}" {1})"), sshExePath, hostName);
 }
 
-/*static*/ bool SshHostGenerator::_tryFindSshExePath(std::wstring& sshExePath) noexcept
+/*static*/ bool SshHostGenerator::TryFindSshExePath(std::wstring& sshExePath) noexcept
 {
     try
     {
@@ -204,8 +205,7 @@ namespace
                     if (isHost)
                     {
                         // A profile command line must contain exactly one destination.
-                        constexpr std::wstring_view allowed = L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-:";
-                        if (aliases.size() < MaxAliases && value.size() <= 255 && value.front() != L'-' && value.find_first_not_of(allowed) == value.npos &&
+                        if (aliases.size() < MaxAliases && TerminalConnections::validAlias(value) &&
                             remember(value))
                         {
                             aliases.emplace_back(value);
@@ -286,7 +286,7 @@ std::wstring_view SshHostGenerator::GetIcon() const noexcept
 void SshHostGenerator::GenerateProfiles(std::vector<winrt::com_ptr<implementation::Profile>>& profiles) const
 {
     std::wstring sshExePath;
-    if (_tryFindSshExePath(sshExePath))
+    if (TryFindSshExePath(sshExePath))
     {
         std::vector<std::wstring> hostNames;
 

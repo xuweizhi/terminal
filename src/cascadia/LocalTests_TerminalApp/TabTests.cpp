@@ -2,6 +2,8 @@
 // Licensed under the MIT license.
 
 #include "pch.h"
+#include <winrt/Windows.UI.Xaml.Automation.Peers.h>
+#include <winrt/Windows.UI.Xaml.Automation.Provider.h>
 
 #include "../TerminalApp/TerminalPage.h"
 #include "../TerminalApp/TerminalWindow.h"
@@ -12,6 +14,7 @@
 #include "../TerminalApp/CommandPalette.h"
 #include "../TerminalApp/ContentManager.h"
 #include "CppWinrtTailored.h"
+#include "../TerminalSettingsModel/ConnectionStore.h"
 
 using namespace Microsoft::Console;
 using namespace TerminalApp;
@@ -70,6 +73,12 @@ namespace TerminalAppLocalTests
         TEST_METHOD(TryCreateXamlObjects);
 
         TEST_METHOD(TryInitializePage);
+        TEST_METHOD(ConnectionSidebarSearchAndLaunch);
+        TEST_METHOD(ConnectionSidebarSavedMetadata);
+        TEST_METHOD(ConnectionSidebarEditor);
+        TEST_METHOD(ConnectionSidebarSaveAndInherit);
+        TEST_METHOD(ConnectionSidebarMenuAndKeyboard);
+        TEST_METHOD(ConnectionSidebarDiscoveredHostGroup);
 
         TEST_METHOD(CreateSimpleTerminalXamlType);
         TEST_METHOD(CreateTerminalMuxXamlType);
@@ -741,6 +750,366 @@ namespace TerminalAppLocalTests
         return page;
     }
 
+    // The UAP test host has its own settings directory. Keep the cases
+    // independent even when the same package was used for an earlier run.
+    static auto testConnectionData(const std::string_view json)
+    {
+        const auto path = TerminalConnections::path(CascadiaSettings::SettingsDirectory());
+        const auto existed = std::filesystem::exists(path);
+        const auto original = til::io::read_file_as_utf8_string_if_exists(path);
+        til::io::write_utf8_string_to_file_atomic(path, json);
+        return wil::scope_exit([path, original, existed]() noexcept {
+            try
+            {
+                if (!existed)
+                {
+                    std::filesystem::remove(path);
+                }
+                else
+                {
+                    til::io::write_utf8_string_to_file_atomic(path, original);
+                }
+            }
+            CATCH_LOG();
+        });
+    }
+
+    // Exercise the actual event wiring. Button invocations queue work on the UI thread.
+    static void invokeSidebarButton(const winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage>& page, const wchar_t* name)
+    {
+        TestOnUIThread([&]() {
+            const auto button = page->Connections().FindName(name).as<Button>();
+            Automation::Peers::ButtonAutomationPeer peer{ button };
+            peer.GetPattern(Automation::Peers::PatternInterface::Invoke).as<Automation::Provider::IInvokeProvider>().Invoke();
+        });
+    }
+
+    void TabTests::ConnectionSidebarSearchAndLaunch()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        const auto restore = testConnectionData("{}");
+        auto page = _commonSetup();
+        TestOnUIThread([&]() {
+            VERIFY_IS_NOT_NULL(page->Connections());
+            page->Connections().FindName(L"ConnectionSearch").as<TextBox>().Text(L"pF2");
+        });
+        TestOnUIThread([&]() {
+            const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
+            VERIFY_ARE_EQUAL(1u, list.Items().Size());
+            VERIFY_ARE_EQUAL(0, list.SelectedIndex());
+        });
+        invokeSidebarButton(page, L"ConnectionLaunch");
+        invokeSidebarButton(page, L"ConnectionLaunch");
+        TestOnUIThread([&]() {
+            VERIFY_ARE_EQUAL(3u, page->_tabs.Size());
+            const auto first = page->_GetTabImpl(page->_tabs.GetAt(1));
+            const auto second = page->_GetTabImpl(page->_tabs.GetAt(2));
+            VERIFY_IS_TRUE(first->GetFocusedProfile().Name() == L"profile2");
+            VERIFY_IS_TRUE(second->GetFocusedProfile().Name() == L"profile2");
+            VERIFY_IS_FALSE(first->GetActiveTerminalControl() == second->GetActiveTerminalControl());
+            const auto recent = TerminalConnections::load(CascadiaSettings::SettingsDirectory()).GetNamedObject(L"recent");
+            VERIFY_IS_TRUE(recent.GetNamedNumber(winrt::to_hstring(second->GetFocusedProfile().Guid())) > 0);
+            page->Connections().FindName(L"ConnectionSearch").as<TextBox>().Text(L"unmatched");
+            // A quick Enter must never launch the previous match.
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ConnectionList").as<ListView>().SelectedIndex() == -1);
+        });
+        invokeSidebarButton(page, L"ConnectionLaunch");
+        invokeSidebarButton(page, L"ConnectionsToggle");
+        TestOnUIThread([&]() {
+            VERIFY_ARE_EQUAL(0u, page->Connections().FindName(L"ConnectionList").as<ListView>().Items().Size());
+            VERIFY_ARE_EQUAL(3u, page->_tabs.Size());
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ConnectionsBody").as<Grid>().Visibility() == Visibility::Collapsed);
+            VERIFY_IS_TRUE(page->TabContent().ActualWidth() > 0);
+        });
+        invokeSidebarButton(page, L"ConnectionsToggle");
+        TestOnUIThread([&]() {
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ConnectionsBody").as<Grid>().Visibility() == Visibility::Visible);
+        });
+    }
+
+    void TabTests::ConnectionSidebarSavedMetadata()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        constexpr auto id = L"{6239a42c-3333-49a3-80bd-e8fdd045185c}";
+        const auto restore = testConnectionData(R"({
+            "items": {
+                "{6239a42c-3333-49a3-80bd-e8fdd045185c}": { "name": "profile2", "group": "QA", "ssh": "stage-box" }
+            },
+            "favorites": { "{6239a42c-3333-49a3-80bd-e8fdd045185c}": true },
+            "recent": {
+                "{6239a42c-1111-49a3-80bd-e8fdd045185c}": 11,
+                "{6239a42c-3333-49a3-80bd-e8fdd045185c}": 42
+            }
+        })");
+        auto page = _commonSetup();
+        TestOnUIThread([&]() {
+            const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
+            VERIFY_IS_TRUE(std::wstring_view{ winrt::unbox_value<winrt::hstring>(list.SelectedItem()) }.starts_with(L"★ "));
+            const auto group = page->Connections().FindName(L"ConnectionGroupFilter").as<ComboBox>();
+            VERIFY_ARE_EQUAL(2u, group.Items().Size());
+            group.SelectedIndex(1);
+            VERIFY_ARE_EQUAL(1u, list.Items().Size());
+            group.SelectedIndex(0);
+        });
+        invokeSidebarButton(page, L"ConnectionStar");
+        invokeSidebarButton(page, L"ConnectionRecent");
+        TestOnUIThread([&]() {
+            VERIFY_ARE_EQUAL(2u, page->Connections().FindName(L"ConnectionList").as<ListView>().Items().Size());
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ConnectionList").as<ListView>().SelectedIndex() == 0);
+            const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
+            VERIFY_IS_FALSE(data.GetNamedObject(L"favorites").GetNamedBoolean(id, false));
+            VERIFY_IS_TRUE(data.GetNamedObject(L"items").HasKey(id));
+        });
+        invokeSidebarButton(page, L"ConnectionRecent");
+        TestOnUIThread([&]() {
+            page->Connections().FindName(L"ConnectionSearch").as<TextBox>().Text(L"StGbx");
+        });
+        TestOnUIThread([&]() {
+            VERIFY_ARE_EQUAL(1u, page->Connections().FindName(L"ConnectionList").as<ListView>().Items().Size());
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ConnectionList").as<ListView>().SelectedIndex() == 0);
+            VERIFY_ARE_EQUAL(1u, page->_tabs.Size());
+        });
+        invokeSidebarButton(page, L"ConnectionStar");
+        invokeSidebarButton(page, L"ConnectionRemove");
+        TestOnUIThread([&]() {
+            const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
+            VERIFY_IS_TRUE(data.GetNamedObject(L"items").HasKey(id));
+            VERIFY_IS_TRUE(data.GetNamedObject(L"favorites").GetNamedBoolean(id, false));
+        });
+        invokeSidebarButton(page, L"ConnectionRemove");
+        TestOnUIThread([&]() {
+            const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
+            VERIFY_IS_FALSE(data.GetNamedObject(L"items").HasKey(id));
+            VERIFY_IS_FALSE(data.GetNamedObject(L"favorites").HasKey(id));
+            VERIFY_IS_FALSE(data.GetNamedObject(L"recent").HasKey(id));
+            VERIFY_ARE_EQUAL(0u, page->Connections().FindName(L"ConnectionList").as<ListView>().Items().Size());
+        });
+    }
+
+    void TabTests::ConnectionSidebarEditor()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        const auto restore = testConnectionData(R"({
+            "groups": { "QA": { "directory": "C:\\QA", "env": "MODE=dev" } },
+            "items": {
+                "{6239a42c-1111-49a3-80bd-e8fdd045185c}": {
+                    "name": "profile0", "group": "QA", "directory": "C:\\Override", "env": "MODE=test"
+                }
+            }
+        })");
+        auto page = _commonSetup();
+        invokeSidebarButton(page, L"ConnectionEdit");
+        TestOnUIThread([&]() {
+            VERIFY_IS_TRUE(page->Connections().FindName(L"EntryGroup").as<TextBox>().Text() == L"QA");
+            VERIFY_IS_TRUE(page->Connections().FindName(L"EntryEnvironment").as<TextBox>().Text() == L"MODE=test");
+        });
+        invokeSidebarButton(page, L"EntryReset");
+        TestOnUIThread([&]() {
+            const auto directory = page->Connections().FindName(L"EntryDirectory").as<TextBox>();
+            const auto env = page->Connections().FindName(L"EntryEnvironment").as<TextBox>();
+            VERIFY_IS_TRUE(directory.Text().empty());
+            VERIFY_IS_TRUE(env.Text().empty());
+            VERIFY_IS_TRUE(std::wstring_view{ directory.PlaceholderText() }.find(L"C:\\QA") != std::wstring_view::npos);
+            VERIFY_IS_TRUE(std::wstring_view{ env.PlaceholderText() }.find(L"QA") != std::wstring_view::npos);
+            page->Connections().FindName(L"EntryAlias").as<TextBox>().Text(L"-oBadOption");
+        });
+        invokeSidebarButton(page, L"EntrySave");
+        TestOnUIThread([&]() {
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ConnectionEditor").as<ScrollViewer>().Visibility() == Visibility::Visible);
+            const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
+            const auto item = data.GetNamedObject(L"items").GetNamedObject(L"{6239a42c-1111-49a3-80bd-e8fdd045185c}");
+            VERIFY_IS_TRUE(item.GetNamedString(L"env") == L"MODE=test");
+        });
+        invokeSidebarButton(page, L"EntryCancel");
+    }
+
+    void TabTests::ConnectionSidebarSaveAndInherit()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        const auto restore = testConnectionData("{}");
+        const auto directory = CascadiaSettings::SettingsDirectory();
+        auto page = _commonSetup();
+        invokeSidebarButton(page, L"ConnectionGroups");
+        TestOnUIThread([&]() {
+            page->Connections().FindName(L"EntryName").as<TextBox>().Text(L"QA");
+            page->Connections().FindName(L"EntryDirectory").as<TextBox>().Text(directory);
+            page->Connections().FindName(L"EntryEnvironment").as<TextBox>().Text(L"MODE=test");
+        });
+        invokeSidebarButton(page, L"EntrySave");
+        invokeSidebarButton(page, L"ConnectionAdd");
+        TestOnUIThread([&]() {
+            page->Connections().FindName(L"EntryName").as<TextBox>().Text(L"项目 One");
+            page->Connections().FindName(L"EntryGroup").as<TextBox>().Text(L"QA");
+            VERIFY_IS_TRUE(page->Connections().FindName(L"EntryReset").as<Button>().IsEnabled());
+        });
+        invokeSidebarButton(page, L"EntrySave");
+        TestOnUIThread([&]() {
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ConnectionEditor").as<ScrollViewer>().Visibility() == Visibility::Collapsed);
+            const auto data = TerminalConnections::load(directory);
+            const auto items = data.GetNamedObject(L"items");
+            VERIFY_ARE_EQUAL(1u, items.Size());
+            const auto pair = items.First().Current();
+            const winrt::guid id{ pair.Key() };
+            VERIFY_IS_TRUE(id != winrt::guid{});
+            const auto item = pair.Value().GetObject();
+            VERIFY_IS_TRUE(item.GetNamedString(L"name") == L"项目 One");
+            VERIFY_IS_TRUE(item.GetNamedString(L"group") == L"QA");
+            VERIFY_IS_TRUE(item.GetNamedString(L"directory").empty());
+            const auto group = data.GetNamedObject(L"groups").GetNamedObject(L"QA");
+            VERIFY_IS_TRUE(TerminalConnections::effective(item, group, L"directory") == directory);
+            VERIFY_IS_TRUE(TerminalConnections::effective(item, group, L"env") == L"MODE=test");
+        });
+
+        // Clearing a group's only directory must not orphan its local projects.
+        invokeSidebarButton(page, L"ConnectionGroups");
+        TestOnUIThread([&]() {
+            page->Connections().FindName(L"EntryName").as<TextBox>().Text(L"QA");
+            page->Connections().FindName(L"EntryDirectory").as<TextBox>().Text(L"");
+        });
+        invokeSidebarButton(page, L"EntrySave");
+        TestOnUIThread([&]() {
+            const auto group = TerminalConnections::load(directory).GetNamedObject(L"groups").GetNamedObject(L"QA");
+            VERIFY_IS_TRUE(group.GetNamedString(L"directory") == directory);
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ConnectionEditor").as<ScrollViewer>().Visibility() == Visibility::Visible);
+        });
+    }
+
+    void TabTests::ConnectionSidebarDiscoveredHostGroup()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        const auto restore = testConnectionData("{}");
+        constexpr auto id = L"{6239a42c-2222-49a3-80bd-e8fdd045185c}";
+        CascadiaSettings settings{ LR"({
+            "defaultProfile": "{6239a42c-1111-49a3-80bd-e8fdd045185c}",
+            "profiles": [
+                { "name": "Default", "guid": "{6239a42c-1111-49a3-80bd-e8fdd045185c}", "closeOnExit": "never" },
+                { "name": "SSH - qa-host", "guid": "{6239a42c-2222-49a3-80bd-e8fdd045185c}" }
+            ]
+        })", {} };
+        settings.ActiveProfiles().GetAt(1).Source(L"Windows.Terminal.SSH");
+        winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage> page;
+        _initializeTerminalPage(page, settings);
+        TestOnUIThread([&]() {
+            page->Connections().FindName(L"ConnectionSearch").as<TextBox>().Text(L"qa-host");
+        });
+        invokeSidebarButton(page, L"ConnectionEdit");
+        TestOnUIThread([&]() {
+            const auto sidebar = page->Connections();
+            VERIFY_IS_TRUE(sidebar.FindName(L"ConnectionEditor").as<ScrollViewer>().Visibility() == Visibility::Visible);
+            VERIFY_IS_TRUE(sidebar.FindName(L"EntryName").as<TextBox>().IsReadOnly());
+            VERIFY_IS_TRUE(sidebar.FindName(L"EntryAlias").as<TextBox>().Visibility() == Visibility::Collapsed);
+            sidebar.FindName(L"EntryGroup").as<TextBox>().Text(L"服务器");
+        });
+        invokeSidebarButton(page, L"EntrySave");
+        TestOnUIThread([&]() {
+            const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
+            VERIFY_IS_TRUE(data.GetNamedObject(L"sshGroups").GetNamedString(id) == L"服务器");
+            VERIFY_IS_FALSE(TerminalConnections::section(data, L"items").HasKey(id));
+            page->SetSettings(settings, true);
+            page->Connections().FindName(L"ConnectionSearch").as<TextBox>().Text(L"服务器");
+            VERIFY_ARE_EQUAL(1u, page->Connections().FindName(L"ConnectionList").as<ListView>().Items().Size());
+        });
+        invokeSidebarButton(page, L"ConnectionEdit");
+        TestOnUIThread([&]() {
+            const auto group = page->Connections().FindName(L"EntryGroup").as<TextBox>();
+            VERIFY_IS_TRUE(group.Text() == L"服务器");
+            group.Text(L"");
+        });
+        invokeSidebarButton(page, L"EntrySave");
+        TestOnUIThread([&]() {
+            const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
+            VERIFY_IS_FALSE(data.GetNamedObject(L"sshGroups").HasKey(id));
+            VERIFY_ARE_EQUAL(1u, page->_tabs.Size());
+        });
+    }
+
+    void TabTests::ConnectionSidebarMenuAndKeyboard()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        const auto restore = testConnectionData(R"({
+            "items": {
+                "{6239a42c-2222-49a3-80bd-e8fdd045185c}": { "name": "One", "group": "QA" },
+                "{6239a42c-3333-49a3-80bd-e8fdd045185c}": { "name": "Two", "group": "QA" }
+            }
+        })");
+        CascadiaSettings settings{ LR"({
+            "defaultProfile": "{6239a42c-1111-49a3-80bd-e8fdd045185c}",
+            "profiles": [
+                { "name": "Default", "guid": "{6239a42c-1111-49a3-80bd-e8fdd045185c}", "closeOnExit": "never" },
+                { "name": "QA / One", "guid": "{6239a42c-2222-49a3-80bd-e8fdd045185c}", "closeOnExit": "never" },
+                { "name": "QA / Two", "guid": "{6239a42c-3333-49a3-80bd-e8fdd045185c}", "closeOnExit": "never" }
+            ],
+            "actions": [
+                { "id": "Test.OpenProject", "command": { "action": "newTab", "profile": "QA / Two" } }
+            ],
+            "keybindings": [ { "keys": "ctrl+shift+y", "id": "Test.OpenProject" } ]
+        })", {} };
+        settings.ActiveProfiles().GetAt(1).Source(TerminalConnections::source);
+        settings.ActiveProfiles().GetAt(2).Source(TerminalConnections::source);
+        winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage> page;
+        _initializeTerminalPage(page, settings);
+
+        TestOnUIThread([&]() {
+            bool found = false;
+            for (const auto& item : page->_newTabButton.Flyout().as<MenuFlyout>().Items())
+            {
+                if (const auto folder = item.try_as<MenuFlyoutSubItem>(); folder && folder.Text() == L"QA")
+                {
+                    VERIFY_ARE_EQUAL(2u, folder.Items().Size());
+                    found = true;
+                }
+            }
+            VERIFY_IS_TRUE(found);
+        });
+
+        invokeSidebarButton(page, L"ConnectionsToggle");
+        const auto initialized = std::make_shared<wil::unique_handle>(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        VERIFY_IS_TRUE(initialized->is_valid());
+        TestOnUIThread([&]() {
+            const winrt::Microsoft::Terminal::Control::KeyChord chord{ true, false, true, false, 'Y', 0 };
+            VERIFY_IS_TRUE(page->_bindings->TryKeyChord(chord));
+            VERIFY_ARE_EQUAL(2u, page->_tabs.Size());
+            const auto tab = page->_GetTabImpl(page->_tabs.GetAt(1));
+            VERIFY_IS_TRUE(tab->GetFocusedProfile().Name() == L"QA / Two");
+            // The terminal's parser is created only when XAML lays out its panel.
+            tab->GetActiveTerminalControl().Initialized([initialized](auto&&, auto&&) { SetEvent(initialized->get()); });
+            // The UAP test host does not always propagate TabView selection.
+            page->_tabView.SelectedItem(tab->TabViewItem());
+            page->_UpdatedSelectedTab(page->_tabs.GetAt(1));
+            page->UpdateLayout();
+            VERIFY_IS_TRUE(tab->GetActiveTerminalControl().ActualWidth() > 0);
+        });
+        VERIFY_ARE_EQUAL(WAIT_OBJECT_0, WaitForSingleObject(initialized->get(), 5000));
+        TestOnUIThread([&]() {
+            // Exercise both input paths without touching the system clipboard.
+            using winrt::Microsoft::Terminal::Control::WriteInputStringType;
+            const auto control = page->_GetTabImpl(page->_tabs.GetAt(1))->GetActiveTerminalControl();
+            control.Connection(winrt::Microsoft::Terminal::TerminalConnection::EchoConnection{});
+            control.WriteInputString(L"中文", WriteInputStringType::Raw);
+            control.WriteInputString(L"粘贴", WriteInputStringType::Clipboard);
+            const auto contents = control.ReadEntireBuffer();
+            VERIFY_IS_TRUE(std::wstring_view{ contents }.find(L"中文粘贴") != std::wstring_view::npos);
+        });
+    }
+
     void TabTests::TryZoomPane()
     {
         BEGIN_TEST_METHOD_PROPERTIES()
@@ -869,8 +1238,17 @@ namespace TerminalAppLocalTests
         });
         VERIFY_SUCCEEDED(result);
 
-        // Introduce a slight delay to let the events finish propagating
-        Sleep(250);
+        // The close animation runs on the UI thread and can start several
+        // frames after the action. Wait off that thread for the actual removal.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{ 2 };
+        bool closed = false;
+        while (!closed && std::chrono::steady_clock::now() < deadline)
+        {
+            Sleep(20);
+            TestOnUIThread([&]() {
+                closed = page->_GetTabImpl(page->_tabs.GetAt(0))->GetLeafPaneCount() == 1;
+            });
+        }
 
         Log::Comment(L"Check to ensure there's only one pane left.");
 

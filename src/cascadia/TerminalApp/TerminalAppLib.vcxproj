@@ -55,6 +55,9 @@
     <Page Include="TitlebarControl.xaml">
       <SubType>Designer</SubType>
     </Page>
+    <Page Include="ConnectionSidebar.xaml">
+      <SubType>Designer</SubType>
+    </Page>
     <Page Include="TabRowControl.xaml">
       <SubType>Designer</SubType>
     </Page>
@@ -116,6 +119,9 @@
     </ClInclude>
     <ClInclude Include="TitlebarControl.h">
       <DependentUpon>TitlebarControl.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="ConnectionSidebar.h">
+      <DependentUpon>ConnectionSidebar.xaml</DependentUpon>
     </ClInclude>
     <ClInclude Include="TabRowControl.h">
       <DependentUpon>TabRowControl.xaml</DependentUpon>
@@ -208,6 +214,10 @@
     <ClCompile Include="../fzf/fzf.cpp" />
     <ClCompile Include="TaskbarState.cpp">
       <DependentUpon>TaskbarState.idl</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="ConnectionSidebar.cpp">
+      <DependentUpon>ConnectionSidebar.xaml</DependentUpon>
+      <SubType>Code</SubType>
     </ClCompile>
     <ClCompile Include="TerminalPage.cpp">
       <DependentUpon>TerminalPage.xaml</DependentUpon>
@@ -334,6 +344,9 @@
     <Midl Include="TitlebarControl.idl">
       <DependentUpon>TitlebarControl.xaml</DependentUpon>
       <SubType>Code</SubType>
+    </Midl>
+    <Midl Include="ConnectionSidebar.idl">
+      <DependentUpon>ConnectionSidebar.xaml</DependentUpon>
     </Midl>
     <Midl Include="TabRowControl.idl">
       <DependentUpon>TabRowControl.xaml</DependentUpon>

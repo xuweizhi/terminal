@@ -22,6 +22,7 @@
 #include "SettingsPaneContent.h"
 #include "SnippetsPaneContent.h"
 #include "TabRowControl.h"
+#include "ConnectionSidebar.h"
 #include "TerminalSettingsCache.h"
 
 #include "LaunchPositionRequest.g.cpp"
@@ -420,6 +421,22 @@ namespace winrt::TerminalApp::implementation
 
         // Hookup our event handlers to the ShortcutActionDispatch
         _RegisterActionCallbacks();
+        const auto sidebar = winrt::get_self<implementation::ConnectionSidebar>(Connections());
+        sidebar->Launch = [weakThis = get_weak()](const hstring& id) {
+            if (const auto page = weakThis.get())
+            {
+                NewTerminalArgs args;
+                args.Profile(id);
+                return page->_OpenNewTab(args) == S_OK;
+            }
+            return false;
+        };
+        sidebar->FocusTerminal = [weakThis = get_weak()]() {
+            if (const auto page = weakThis.get())
+            {
+                page->_FocusActiveControl(nullptr, nullptr);
+            }
+        };
 
         //Event Bindings (Early)
         _newTabButton.Click([weakThis{ get_weak() }](auto&&, auto&&) {
@@ -446,6 +463,7 @@ namespace winrt::TerminalApp::implementation
         _tabView.TabStripDrop({ this, &TerminalPage::_onTabStripDrop });
         _tabView.TabDroppedOutside({ this, &TerminalPage::_onTabDroppedOutside });
 
+        sidebar->SetSettings(_settings);
         _CreateNewTabFlyout();
 
         _UpdateTabWidthMode();
@@ -1247,9 +1265,30 @@ namespace winrt::TerminalApp::implementation
                     break;
                 }
 
+                const auto sidebar = winrt::get_self<implementation::ConnectionSidebar>(Connections());
+                std::map<hstring, FolderEntry> folders;
                 for (auto&& [profileIndex, remainingProfile] : remainingProfilesEntry.Profiles())
                 {
+                    const auto key = sidebar->GroupForProfile(remainingProfile.Guid());
+                    if (entry.Type() == NewTabMenuEntryType::RemainingProfiles && !key.empty())
+                    {
+                        auto [it, inserted] = folders.try_emplace(key, key);
+                        if (inserted)
+                        {
+                            it->second.RawEntries(single_threaded_vector<NewTabMenuEntry>());
+                        }
+                        ProfileEntry child;
+                        child.Profile(remainingProfile);
+                        child.ProfileIndex(profileIndex);
+                        it->second.RawEntries().Append(child);
+                        continue;
+                    }
                     items.push_back(_CreateNewTabFlyoutProfile(remainingProfile, profileIndex, {}));
+                }
+                for (const auto& pair : folders)
+                {
+                    const auto nested = _CreateNewTabFlyoutItems(single_threaded_vector<NewTabMenuEntry>({ pair.second }));
+                    items.insert(items.end(), nested.begin(), nested.end());
                 }
 
                 break;
@@ -4158,6 +4197,7 @@ namespace winrt::TerminalApp::implementation
         // repopulate the new tab button's flyout with entries for each
         // profile, which might have changed
         _UpdateTabWidthMode();
+        winrt::get_self<implementation::ConnectionSidebar>(Connections())->SetSettings(_settings);
         _CreateNewTabFlyout();
 
         // Reload the current value of alwaysOnTop from the settings file. This

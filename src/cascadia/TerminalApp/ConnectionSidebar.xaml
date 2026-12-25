@@ -1,0 +1,101 @@
+<!--
+    Copyright (c) Microsoft Corporation.
+    Licensed under the MIT license.
+-->
+<UserControl x:Class="TerminalApp.ConnectionSidebar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <Grid BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+          BorderThickness="0,0,1,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <StackPanel Margin="2,3" Orientation="Horizontal" Spacing="6">
+            <Button x:Name="ConnectionsToggle"
+                    Width="36"
+                    Height="32"
+                    Padding="0"
+                    AutomationProperties.Name="展开或收起连接"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    ToolTipService.ToolTip="展开或收起连接">
+                <FontIcon FontSize="16" Glyph="&#xE700;" />
+            </Button>
+            <TextBlock x:Name="ConnectionsTitle"
+                       VerticalAlignment="Center"
+                       FontSize="16"
+                       FontWeight="SemiBold"
+                       Text="连接" />
+        </StackPanel>
+        <Grid x:Name="ConnectionsBody" Grid.Row="1" Width="280" Padding="10,4,10,10">
+            <Grid x:Name="ConnectionBrowser" RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel Spacing="8">
+                    <TextBox x:Name="ConnectionSearch"
+                             AutomationProperties.Name="搜索连接"
+                             PlaceholderText="搜索项目、分组或 SSH 别名" />
+                    <ComboBox x:Name="ConnectionGroupFilter"
+                              HorizontalAlignment="Stretch"
+                              AutomationProperties.Name="按分组筛选"
+                              Visibility="Collapsed" />
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="ConnectionAdd" HorizontalAlignment="Stretch" Content="＋ 新建" />
+                        <Button x:Name="ConnectionGroups" Grid.Column="1" HorizontalAlignment="Stretch" Content="分组" ToolTipService.ToolTip="设置分组默认值" />
+                        <Button x:Name="ConnectionRecent" Grid.Column="2" HorizontalAlignment="Stretch" Content="最近" />
+                    </Grid>
+                </StackPanel>
+                <ListView x:Name="ConnectionList"
+                          Grid.Row="1"
+                          AutomationProperties.Name="连接列表"
+                          SelectionMode="Single" />
+                <StackPanel Grid.Row="2" Spacing="8">
+                    <TextBlock x:Name="ConnectionMessage" FontSize="12" TextWrapping="Wrap" />
+                    <Grid ColumnSpacing="5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="40" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="ConnectionLaunch" HorizontalAlignment="Stretch" Content="打开" Style="{ThemeResource AccentButtonStyle}" />
+                        <Button x:Name="ConnectionStar" Grid.Column="1" HorizontalAlignment="Stretch" Padding="0" AutomationProperties.Name="切换收藏" Content="☆" ToolTipService.ToolTip="切换收藏" />
+                        <Button x:Name="ConnectionEdit" Grid.Column="2" HorizontalAlignment="Stretch" Content="编辑" />
+                        <Button x:Name="ConnectionRemove" Grid.Column="3" HorizontalAlignment="Stretch" Content="删除" />
+                    </Grid>
+                </StackPanel>
+            </Grid>
+            <ScrollViewer x:Name="ConnectionEditor" Visibility="Collapsed">
+                <StackPanel Padding="0,0,6,0" Spacing="8">
+                    <TextBlock x:Name="EditorHeading" FontWeight="SemiBold" />
+                    <TextBox x:Name="EntryName" Header="名称" MaxLength="100" />
+                    <TextBox x:Name="EntryGroup" Header="分组" MaxLength="80" PlaceholderText="留空不分组" />
+                    <TextBox x:Name="EntryAlias" Header="SSH 别名" MaxLength="255" PlaceholderText="本地项目留空" />
+                    <TextBox x:Name="EntryDirectory" Header="本地工作目录" PlaceholderText="留空继承分组" />
+                    <TextBox x:Name="EntryEnvironment"
+                             MinHeight="72"
+                             AcceptsReturn="True"
+                             Header="本地环境变量（明文，请勿填入凭据）"
+                             PlaceholderText="每行 KEY=VALUE"
+                             TextWrapping="Wrap" />
+                    <Button x:Name="EntryReset" Content="恢复分组默认值" />
+                    <TextBlock x:Name="EditorMessage" FontSize="12" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button x:Name="EntrySave" Content="保存" Style="{ThemeResource AccentButtonStyle}" />
+                        <Button x:Name="EntryCancel" Content="取消" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

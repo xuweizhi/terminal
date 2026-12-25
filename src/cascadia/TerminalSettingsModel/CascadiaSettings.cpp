@@ -5,6 +5,7 @@
 #include "CascadiaSettings.h"
 #include "CascadiaSettings.g.cpp"
 #include "MatchProfilesEntry.h"
+#include "ConnectionStore.h"
 
 #include "DefaultTerminal.h"
 #include "FileUtils.h"
@@ -153,6 +154,12 @@ Model::Profile CascadiaSettings::FindProfile(const winrt::guid& guid) const noex
     {
         if (profile.Guid() == guid)
         {
+            // Keep orphaned settings for round-tripping without making a
+            // removed connection launchable by its previous ID.
+            if (profile.Orphaned() && profile.Source() == TerminalConnections::source)
+            {
+                return nullptr;
+            }
             return profile;
         }
     }
@@ -806,7 +813,9 @@ Model::Profile CascadiaSettings::_getProfileForCommandLine(const winrt::hstring&
 
         for (const auto& profile : _allProfiles)
         {
-            if (profile.ConnectionType() != winrt::guid{})
+            // Project directories and environment variables apply only when
+            // that connection was explicitly selected, never to shell hand-off.
+            if (profile.ConnectionType() != winrt::guid{} || profile.Source() == TerminalConnections::source)
             {
                 continue;
             }
@@ -898,7 +907,7 @@ Model::Profile CascadiaSettings::GetProfileByName(const winrt::hstring& name) co
         // Profile up by name.
         for (auto profile : _allProfiles)
         {
-            if (profile.Name() == name)
+            if (profile.Name() == name && !(profile.Orphaned() && profile.Source() == TerminalConnections::source))
             {
                 return profile;
             }

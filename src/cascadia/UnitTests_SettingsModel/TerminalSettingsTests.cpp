@@ -49,6 +49,9 @@ namespace SettingsModelUnitTests
         TEST_METHOD(CommandLineToArgvW);
         TEST_METHOD(NormalizeCommandLine);
         TEST_METHOD(GetProfileForArgsWithCommandline);
+        TEST_METHOD(ConnectionProfilesAreExplicit);
+        TEST_METHOD(ConnectionProfileRename);
+        TEST_METHOD(DeletedConnectionDoesNotLaunch);
         TEST_METHOD(MakeSettingsForProfile);
         TEST_METHOD(MakeSettingsForDefaultProfileThatDoesntExist);
         TEST_METHOD(TestLayerProfileOnColorScheme);
@@ -173,6 +176,63 @@ namespace SettingsModelUnitTests
             const auto actual = implementation::Profile::NormalizeCommandLine(commandLine);
             VERIFY_ARE_EQUAL(expected, actual);
         }
+    }
+
+    void TerminalSettingsTests::ConnectionProfilesAreExplicit()
+    {
+        // A direct invocation of the shell must not inherit a project's
+        // directory or environment just because it uses the same executable.
+        const auto settings = winrt::make_self<implementation::CascadiaSettings>(R"({
+            "profiles": [
+                { "name": "Project", "commandline": "cmd.exe", "startingDirectory": "C:\\QA" },
+                { "name": "Shell", "commandline": "cmd.exe" }
+            ]
+        })");
+        const auto project = settings->GetProfileByName(L"Project");
+        project.Source(L"Terminal.Connections");
+        NewTerminalArgs args;
+        args.Commandline(L"cmd.exe /d");
+        VERIFY_IS_TRUE(settings->GetProfileForArgs(args).Name() == L"Shell");
+
+        args.Profile(winrt::to_hstring(project.Guid()));
+        VERIFY_IS_TRUE(settings->GetProfileForArgs(args) == project);
+    }
+
+    void TerminalSettingsTests::ConnectionProfileRename()
+    {
+        // Simulate a previous run having written a generated profile to
+        // settings.json and a later edit in the connection manager.
+        implementation::SettingsLoader loader{ R"({
+            "profiles": [
+                { "name": "Old / Project", "source": "Terminal.Connections",
+                  "guid": "{6239a42c-0000-49a3-80bd-e8fdd045185c}", "historySize": 42 }
+            ]
+        })", R"({
+            "profiles": [
+                { "name": "New / Project", "source": "Terminal.Connections",
+                  "guid": "{6239a42c-0000-49a3-80bd-e8fdd045185c}" }
+            ]
+        })" };
+        loader.MergeInboxIntoUserSettings();
+        loader.FinalizeLayering();
+        const auto settings = winrt::make_self<implementation::CascadiaSettings>(std::move(loader));
+        const auto renamed = settings->GetProfileByName(L"New / Project");
+        VERIFY_IS_NOT_NULL(renamed);
+        VERIFY_ARE_EQUAL(42, renamed.HistorySize());
+        VERIFY_IS_NULL(settings->GetProfileByName(L"Old / Project"));
+    }
+
+    void TerminalSettingsTests::DeletedConnectionDoesNotLaunch()
+    {
+        const auto settings = winrt::make_self<implementation::CascadiaSettings>(R"({
+            "profiles": [
+                { "name": "Previous", "source": "Terminal.Connections",
+                  "guid": "{6239a42c-0000-49a3-80bd-e8fdd045185c}" },
+                { "name": "Shell", "commandline": "cmd.exe" }
+            ]
+        })");
+        VERIFY_IS_NULL(settings->GetProfileByName(L"Previous"));
+        VERIFY_IS_NULL(settings->GetProfileByName(L"{6239a42c-0000-49a3-80bd-e8fdd045185c}"));
     }
 
     void TerminalSettingsTests::GetProfileForArgsWithCommandline()
