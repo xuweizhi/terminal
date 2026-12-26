@@ -2380,6 +2380,8 @@ namespace winrt::TerminalApp::implementation
             }
         }
 
+        // The host can terminate the process directly after this event.
+        TerminalPaneContent::DrainSessionLogs(true);
         QuitRequested.raise(nullptr, nullptr);
     }
 
@@ -2580,6 +2582,14 @@ namespace winrt::TerminalApp::implementation
             }
         }
 
+        for (const auto& pane : Panes())
+        {
+            if (const auto content = pane.try_as<TerminalApp::TerminalPaneContent>())
+            {
+                winrt::get_self<TerminalPaneContent>(content)->StopSessionLog();
+            }
+        }
+        TerminalPaneContent::DrainSessionLogs(false);
         CloseWindowRequested.raise(*this, nullptr);
     }
 
@@ -2745,6 +2755,10 @@ namespace winrt::TerminalApp::implementation
         pane->WalkTree([&](auto p) {
             if (const auto& control{ p->GetTerminalControl() })
             {
+                if (const auto content = p->GetContent().template try_as<TerminalApp::TerminalPaneContent>())
+                {
+                    winrt::get_self<TerminalPaneContent>(content)->StopSessionLog();
+                }
                 _manager.Detach(control);
             }
         });
@@ -4102,6 +4116,7 @@ namespace winrt::TerminalApp::implementation
             // paste, mouse tracking, alternate buffer, kitty keyboard) that
             // would corrupt input/output for the new shell process.
             const auto& termControl = paneContent.GetTermControl();
+            winrt::get_self<TerminalPaneContent>(paneContent)->StopSessionLog();
             termControl.HardResetWithoutErase();
             termControl.Connection(connection);
             connection.Start();
@@ -5652,7 +5667,12 @@ namespace winrt::TerminalApp::implementation
             targetMenu.SecondaryCommands().Append(button);
         };
 
-        const auto focusedProfile = _GetFocusedTabImpl()->GetFocusedProfile();
+        const auto tab = _GetFocusedTabImpl();
+        if (!tab)
+        {
+            return;
+        }
+        const auto focusedProfile = tab->GetFocusedProfile();
         auto separatorItem = AppBarSeparator{};
         auto activeProfiles = _settings.ActiveProfiles();
         auto activeProfileCount = gsl::narrow_cast<int>(activeProfiles.Size());
@@ -5662,6 +5682,21 @@ namespace winrt::TerminalApp::implementation
         // connecting these to actions, we ensure the implementation is
         // consistent. This also leaves room for customizing this menu with
         // actions in the future.
+
+        if (const auto pane = tab->GetActivePane(); pane && pane->GetTerminalControl() == control)
+        {
+            if (const auto content = pane->GetContent().try_as<TerminalApp::TerminalPaneContent>())
+            {
+                const auto isCurrent = [weak, target = std::weak_ptr{ pane }, origin = tab->get_weak(), source = winrt::make_weak(control)] {
+                    const auto page = weak.get();
+                    const auto owner = origin.get();
+                    const auto leaf = target.lock();
+                    return page && page->_activated && owner && page->_GetFocusedTabImpl() == owner &&
+                           leaf && owner->GetActivePane() == leaf && leaf->GetTerminalControl() == source.get();
+                };
+                winrt::get_self<TerminalPaneContent>(content)->AppendSessionLogAction(menu, _dialogPresenter, isCurrent);
+            }
+        }
 
         makeItem(RS_(L"DuplicateTabText"), L"\xF5ED", ActionAndArgs{ ShortcutAction::DuplicateTab, nullptr }, menu);
 

@@ -10,6 +10,7 @@
 namespace winrt::TerminalApp::implementation
 {
     struct TerminalSettingsCache;
+    struct PaneSessionLog;
 
     struct BellEventArgs : public BellEventArgsT<BellEventArgs>
     {
@@ -42,6 +43,12 @@ namespace winrt::TerminalApp::implementation
         winrt::Windows::Foundation::Size MinimumSize();
         void Focus(winrt::Windows::UI::Xaml::FocusState reason = winrt::Windows::UI::Xaml::FocusState::Programmatic);
         void Close();
+
+        void AppendSessionLogAction(const Microsoft::UI::Xaml::Controls::CommandBarFlyout& menu,
+                                    const winrt::weak_ref<TerminalApp::IDialogPresenter>& presenter,
+                                    std::function<bool()> isCurrent);
+        void StopSessionLog();
+        static void DrainSessionLogs(bool quitAll);
 
         winrt::Microsoft::Terminal::Settings::Model::INewContentArgs GetNewTerminalArgs(BuildStartupKind kind) const;
 
@@ -76,6 +83,9 @@ namespace winrt::TerminalApp::implementation
         winrt::Microsoft::Terminal::Settings::Model::Profile _profile{ nullptr };
         std::shared_ptr<TerminalSettingsCache> _cache{};
         bool _isDefTermSession{ false };
+        std::shared_ptr<PaneSessionLog> _sessionLog;
+        safe_void_coroutine _startSessionLog(winrt::weak_ref<TerminalApp::IDialogPresenter> presenter,
+                                             std::function<bool()> isCurrent);
 
         struct ControlEventTokens
         {
