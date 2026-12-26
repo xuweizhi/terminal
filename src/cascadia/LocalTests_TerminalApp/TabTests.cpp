@@ -1002,11 +1002,54 @@ namespace TerminalAppLocalTests
             ]
         })", {} };
         settings.ActiveProfiles().GetAt(1).Source(L"Windows.Terminal.SSH");
+        settings.ActiveProfiles().GetAt(1).Commandline(LR"("ssh.exe" qa-host)");
         winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage> page;
         _initializeTerminalPage(page, settings);
         TestOnUIThread([&]() {
             page->Connections().FindName(L"ConnectionSearch").as<TextBox>().Text(L"qa-host");
         });
+        invokeSidebarButton(page, L"ToolOpen");
+        TestOnUIThread([&]() {
+            const auto sidebar = page->Connections();
+            VERIFY_IS_TRUE(sidebar.FindName(L"ToolPanel").as<ScrollViewer>().Visibility() == Visibility::Visible);
+            VERIFY_IS_TRUE(sidebar.FindName(L"ToolTarget").as<TextBlock>().Text() == L"SSH  /  qa-host");
+            sidebar.FindName(L"FileUser").as<TextBox>().Text(L"fixture");
+            sidebar.FindName(L"FilePin").as<TextBox>().Text(L"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+            sidebar.FindName(L"ToolPassword").as<PasswordBox>().Password(L"temporary-test-value");
+        });
+        invokeSidebarButton(page, L"ToolSave");
+        winrt::hstring savedCredential;
+        TestOnUIThread([&]() {
+            const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
+            VERIFY_IS_TRUE(data.GetNamedObject(L"credentials").HasKey(id));
+            savedCredential = data.GetNamedObject(L"credentials").GetNamedString(id);
+            VERIFY_IS_TRUE(std::wstring_view{ data.Stringify() }.find(L"temporary-test-value") == std::wstring_view::npos);
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ToolPassword").as<PasswordBox>().Password().empty());
+        });
+        // A malformed fingerprint must not replace a previously usable credential.
+        TestOnUIThread([&]() {
+            const auto sidebar = page->Connections();
+            sidebar.FindName(L"FilePin").as<TextBox>().Text(L"SHA256:!AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+            sidebar.FindName(L"ToolPassword").as<PasswordBox>().Password(winrt::to_hstring(winrt::guid{}));
+        });
+        invokeSidebarButton(page, L"ToolSave");
+        TestOnUIThread([&]() {
+            const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
+            VERIFY_IS_TRUE(data.GetNamedObject(L"credentials").GetNamedString(id) == savedCredential);
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ToolPassword").as<PasswordBox>().Password().empty());
+            page->Connections().FindName(L"FilePin").as<TextBox>().Text(L"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+            page->Connections().FindName(L"FilePort").as<TextBox>().Text(L"2222");
+        });
+        invokeSidebarButton(page, L"FileList");
+        TestOnUIThread([&]() {
+            VERIFY_IS_TRUE(page->Connections().FindName(L"TransferState").as<TextBlock>().Text() == L"请核对主机、端口、用户名和指纹，重新保存密码。");
+        });
+        invokeSidebarButton(page, L"ToolErase");
+        TestOnUIThread([&]() {
+            const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
+            VERIFY_IS_FALSE(data.GetNamedObject(L"credentials").HasKey(id));
+        });
+        invokeSidebarButton(page, L"ToolBack");
         invokeSidebarButton(page, L"ConnectionEdit");
         TestOnUIThread([&]() {
             const auto sidebar = page->Connections();

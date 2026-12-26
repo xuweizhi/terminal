@@ -25,6 +25,39 @@ namespace TerminalConnections
                value.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-:") == value.npos;
     }
 
+    inline bool validPort(std::wstring_view port)
+    {
+        return !port.empty() && port.size() <= 5 && port.front() != L'0' &&
+               port.find_first_not_of(L"0123456789") == port.npos && (port.size() < 5 || port <= L"65535");
+    }
+
+    inline std::wstring sshToolCommand(std::wstring_view alias, bool sftp, std::wstring_view local,
+                                       std::wstring_view host, std::wstring_view remote)
+    {
+        // sftp treats a colon in a destination as a remote path separator.
+        if (!validAlias(alias) || alias.find(L':') != std::wstring_view::npos)
+        {
+            return {};
+        }
+        wchar_t system[MAX_PATH]{};
+        const auto length = GetSystemDirectoryW(system, MAX_PATH);
+        if (!length || length >= MAX_PATH)
+        {
+            return {};
+        }
+        auto command = std::wstring{ L"\"" }.append(system).append(L"\\OpenSSH\\");
+        if (sftp)
+        {
+            return command.append(L"sftp.exe\" ").append(alias);
+        }
+        if (!validPort(local) || !validPort(remote) || !validAlias(host) || host.find(L':') != std::wstring_view::npos)
+        {
+            return {};
+        }
+        return command.append(L"ssh.exe\" -N -o ExitOnForwardFailure=yes -L 127.0.0.1:")
+            .append(local).append(L":").append(host).append(L":").append(remote).append(L" ").append(alias);
+    }
+
     inline bool matches(std::wstring_view name, std::wstring_view query)
     {
         for (const auto ch : name)

@@ -60,6 +60,7 @@
                           AutomationProperties.Name="连接列表"
                           SelectionMode="Single" />
                 <StackPanel Grid.Row="2" Spacing="8">
+                    <Button x:Name="ToolOpen" Content="SSH 工具" HorizontalAlignment="Stretch" />
                     <TextBlock x:Name="ConnectionMessage" FontSize="12" TextWrapping="Wrap" />
                     <Grid ColumnSpacing="5">
                         <Grid.ColumnDefinitions>
@@ -75,6 +76,47 @@
                     </Grid>
                 </StackPanel>
             </Grid>
+            <ScrollViewer x:Name="ToolPanel" Visibility="Collapsed">
+                <StackPanel Padding="0,0,6,0" Spacing="9">
+                    <TextBlock x:Name="ToolTarget" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <Button x:Name="ToolSftp" Content="右侧打开 SFTP 命令行" />
+                    <TextBlock Text="使用 ls、get、put 浏览和传输文件。认证由 OpenSSH 处理。" FontSize="12" TextWrapping="Wrap" />
+                    <TextBlock Text="本地端口转发" FontWeight="SemiBold" />
+                    <TextBox x:Name="ToolLocal" Header="本机端口 (127.0.0.1)" MaxLength="5" />
+                    <TextBox x:Name="ToolHost" Header="目标主机（从 SSH 服务器访问）" MaxLength="253" />
+                    <TextBox x:Name="ToolRemote" Header="目标端口" MaxLength="5" />
+                    <Button x:Name="ToolTunnel" Content="在新标签启动转发" />
+                    <TextBlock Text="关闭转发标签即可停止。" FontSize="12" />
+                    <TextBlock x:Name="ToolStatus" TextWrapping="Wrap" />
+                    <PasswordBox x:Name="ToolPassword" Header="SFTP 密码（仅用于已绑定的指纹）" MaxLength="2048" PasswordRevealMode="Hidden" />
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Button x:Name="ToolSave" Content="加密保存" />
+                        <Button x:Name="ToolErase" Content="移除凭证" />
+                    </StackPanel>
+                    <TextBlock x:Name="ToolMessage" TextWrapping="Wrap" />
+                    <TextBlock Text="SFTP 文件管理" FontWeight="SemiBold" />
+                    <TextBox x:Name="FileHost" Header="实际主机（直连）" MaxLength="255" />
+                    <TextBox x:Name="FilePort" Header="SSH 端口" MaxLength="5" />
+                    <TextBox x:Name="FileUser" Header="用户名" MaxLength="128" />
+                    <TextBox x:Name="FilePin" Header="可信主机指纹" PlaceholderText="SHA256:…" MaxLength="50" />
+                    <TextBlock Text="从可信渠道核对指纹，填写上方密码并保存。文件管理直连，不解析跳板机。" FontSize="12" TextWrapping="Wrap" />
+                    <TextBox x:Name="RemotePath" Header="远程目录" Text="/" />
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Button x:Name="FileList" Content="读取目录" />
+                        <Button x:Name="FileUp" Content="上一级" />
+                    </StackPanel>
+                    <ListView x:Name="RemoteFiles" Height="190" AutomationProperties.Name="远程文件" />
+                    <TextBox x:Name="LocalPath" Header="本地完整文件路径" PlaceholderText="含文件名，不覆盖已有文件" />
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Button x:Name="FilePut" Content="上传" />
+                        <Button x:Name="FileGet" Content="下载" />
+                        <Button x:Name="FileClear" Content="清队列" />
+                    </StackPanel>
+                    <TextBlock x:Name="TransferState" TextWrapping="Wrap" />
+                    <ListView x:Name="TransferLog" MaxHeight="130" AutomationProperties.Name="传输记录" />
+                    <Button x:Name="ToolBack" Content="返回连接" />
+                </StackPanel>
+            </ScrollViewer>
             <ScrollViewer x:Name="ConnectionEditor" Visibility="Collapsed">
                 <StackPanel Padding="0,0,6,0" Spacing="8">
                     <TextBlock x:Name="EditorHeading" FontWeight="SemiBold" />

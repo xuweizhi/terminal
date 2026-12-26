@@ -431,6 +431,25 @@ namespace winrt::TerminalApp::implementation
             }
             return false;
         };
+        sidebar->LaunchTool = [weakThis = get_weak()](const hstring& id, const hstring& command, const hstring& title, bool split) {
+            if (const auto page = weakThis.get())
+            {
+                NewTerminalArgs args;
+                args.Profile(id);
+                args.Commandline(command);
+                args.TabTitle(title);
+                if (!split)
+                {
+                    return page->_OpenNewTab(args) == S_OK;
+                }
+                if (const auto pane = page->_MakePane(args))
+                {
+                    page->_SplitPane(page->_GetFocusedTabImpl(), SplitDirection::Right, 0.5f, pane);
+                    return true;
+                }
+            }
+            return false;
+        };
         sidebar->FocusTerminal = [weakThis = get_weak()]() {
             if (const auto page = weakThis.get())
             {

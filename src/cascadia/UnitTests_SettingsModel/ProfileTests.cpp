@@ -2,6 +2,10 @@
 // Licensed under the MIT license.
 
 #include "pch.h"
+#include <fstream>
+#include <wil/token_helpers.h>
+#pragma comment(lib, "advapi32.lib")
+#include "../TerminalSettingsModel/CredentialVault.h"
 #include "../TerminalSettingsModel/ConnectionStore.h"
 
 #include "../TerminalSettingsModel/ColorScheme.h"
@@ -20,6 +24,74 @@ namespace SettingsModelUnitTests
     class ProfileTests : public JsonTestClass
     {
         TEST_CLASS(ProfileTests);
+
+        TEST_METHOD(CredentialVaultLifecycle)
+        {
+            namespace fs = std::filesystem;
+            using TerminalConnections::CredentialVault;
+            GUID id{};
+            winrt::check_hresult(CoCreateGuid(&id));
+            const auto root = fs::temp_directory_path() / winrt::to_hstring(winrt::guid{ id }).c_str();
+            VERIFY_IS_TRUE(fs::create_directory(root));
+            const auto cleanup = wil::scope_exit([&]() noexcept {
+                std::error_code ec;
+                fs::remove_all(root, ec);
+            });
+            CredentialVault vault{ root };
+            const auto key = vault.store(L"alpha", "temporary-test-value");
+            bool matched = false;
+            vault.use(key, L"alpha", [&](std::string_view bytes) { matched = bytes == "temporary-test-value"; });
+            VERIFY_IS_TRUE(matched);
+            const auto reject = [](std::string_view) { VERIFY_FAIL(L"Unexpected disclosure"); };
+            VERIFY_THROWS(vault.use(key, L"beta", reject), wil::ResultException);
+            const auto file = *fs::directory_iterator(root);
+            // A newly created vault file must not inherit grants from its parent.
+            DWORD required{};
+            GetFileSecurityW(file.path().c_str(), DACL_SECURITY_INFORMATION, nullptr, 0, &required);
+            VERIFY_IS_TRUE(required > 0);
+            std::vector<BYTE> descriptor(required);
+            VERIFY_IS_TRUE(GetFileSecurityW(file.path().c_str(), DACL_SECURITY_INFORMATION, descriptor.data(), required, &required));
+            SECURITY_DESCRIPTOR_CONTROL flags{};
+            DWORD revision{};
+            VERIFY_IS_TRUE(GetSecurityDescriptorControl(descriptor.data(), &flags, &revision));
+            VERIFY_IS_TRUE((flags & SE_DACL_PROTECTED) != 0);
+            PACL acl{};
+            BOOL present{}, defaulted{};
+            VERIFY_IS_TRUE(GetSecurityDescriptorDacl(descriptor.data(), &present, &acl, &defaulted));
+            VERIFY_IS_TRUE(present && acl && acl->AceCount == 1);
+            void* entry{};
+            VERIFY_IS_TRUE(GetAce(acl, 0, &entry));
+            const auto grant = static_cast<ACCESS_ALLOWED_ACE*>(entry);
+            VERIFY_IS_TRUE(grant->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && grant->Header.AceFlags == 0);
+            const auto user = wil::get_token_information<TOKEN_USER>(GetCurrentProcessToken());
+            VERIFY_IS_TRUE(grant->Mask == (FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE));
+            VERIFY_IS_TRUE(EqualSid(&grant->SidStart, user->User.Sid));
+            std::ifstream input{ file.path(), std::ios::binary };
+            std::string data{ std::istreambuf_iterator<char>{ input }, {} };
+            input.close();
+            VERIFY_IS_TRUE(!data.empty() && data.find("temporary-test-value") == data.npos);
+            std::ofstream(file.path(), std::ios::binary) << "damaged";
+            VERIFY_THROWS(vault.use(key, L"alpha", reject), wil::ResultException);
+            vault.erase(key);
+            vault.erase(key);
+            VERIFY_IS_TRUE(fs::is_empty(root));
+            VERIFY_THROWS(vault.use(key, L"alpha", reject), wil::ResultException);
+        }
+
+        TEST_METHOD(SshTools)
+        {
+            using namespace TerminalConnections;
+            VERIFY_IS_TRUE(validPort(L"65535"));
+            VERIFY_IS_FALSE(validPort(L"65536"));
+            VERIFY_IS_FALSE(validPort(L"0"));
+            VERIFY_IS_FALSE(validPort(L"-1"));
+            VERIFY_IS_FALSE(validPort(L"22 -v"));
+            VERIFY_IS_TRUE(sshToolCommand(L"demo", true, L"", L"", L"").ends_with(L"sftp.exe\" demo"));
+            VERIFY_IS_TRUE(sshToolCommand(L"demo", false, L"8080", L"db.local", L"80").ends_with(L"-L 127.0.0.1:8080:db.local:80 demo"));
+            VERIFY_IS_TRUE(sshToolCommand(L"-bad", true, L"", L"", L"").empty());
+            VERIFY_IS_TRUE(sshToolCommand(L"demo:path", true, L"", L"", L"").empty());
+            VERIFY_IS_TRUE(sshToolCommand(L"demo", false, L"8080", L"x:80", L"80").empty());
+        }
 
         TEST_METHOD(ConnectionProfiles)
         {

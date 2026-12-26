@@ -1,0 +1,131 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include "../../TerminalApp/SftpClient.h"
+#include <objbase.h>
+#include <winrt/base.h>
+#include <wil/result.h>
+#include "../../TerminalSettingsModel/CredentialVault.h"
+#include <algorithm>
+#include <chrono>
+#include <iostream>
+#include <optional>
+
+using namespace TerminalConnections;
+namespace fs = std::filesystem;
+
+static void require(bool valid, const char* reason)
+{
+    if (!valid)
+    {
+        throw std::runtime_error(reason);
+    }
+}
+
+template<typename F>
+static void expectFailure(F operation, const char* reason)
+{
+    try
+    {
+        operation();
+    }
+    catch (const std::exception&)
+    {
+        return;
+    }
+    throw std::runtime_error(reason);
+}
+
+static std::string readFile(const fs::path& path)
+{
+    std::ifstream input{ path, std::ios::binary };
+    require(!!input, "missing test file");
+    return { std::istreambuf_iterator<char>{ input }, {} };
+}
+
+int main(int argc, char** argv)
+try
+{
+    require(argc == 3, "expected port and public host fingerprint");
+    const std::string port{ argv[1] };
+    const std::string fingerprint{ argv[2] };
+    const auto target = L"fixture@127.0.0.1:" + std::to_wstring(std::stoi(port));
+    CredentialVault vault{ fs::current_path() / L"vault" };
+    std::string password;
+    std::getline(std::cin, password);
+    const auto id = vault.store(target, password);
+    SecureZeroMemory(password.data(), password.size());
+    const auto cleanup = wil::scope_exit([&]() noexcept {
+        try
+        {
+            vault.erase(id);
+        }
+        CATCH_LOG();
+    });
+
+    auto login = [&](SftpClient& client, const std::string& pin, const std::wstring& destination) {
+        require(client.connect("127.0.0.1", port) == pin, "host key mismatch");
+        vault.use(id, destination, [&](std::string_view secret) { client.login("fixture", secret); });
+    };
+    {
+        SftpClient other;
+        expectFailure([&] { login(other, fingerprint + "!", target); }, "wrong host key accepted");
+    }
+    {
+        SftpClient other;
+        expectFailure([&] { login(other, fingerprint, target + L"-other"); }, "wrong vault destination accepted");
+    }
+    {
+        SftpClient other;
+        require(other.connect("127.0.0.1", port) == fingerprint, "unexpected host key");
+        expectFailure([&] { other.login("fixture", "invalid"); }, "wrong password accepted");
+    }
+    std::optional<SftpClient> session{ std::in_place };
+    auto& client = *session;
+    login(client, fingerprint, target);
+    std::cout << "PASS static libssh2 " << libssh2_version(0) << ", host key, DPAPI and password authentication\n";
+
+    const auto listing = client.list("/");
+    require(listing.size() == 2, "unexpected or unsafe listing entries");
+    require(std::ranges::any_of(listing, [](const auto& entry) { return entry.folder && entry.name == "资料 1"; }), "missing directory");
+    require(std::ranges::any_of(listing, [](const auto& entry) { return !entry.folder && entry.name == "empty"; }), "missing file");
+    require(client.list("/资料 1").empty(), "expected empty subdirectory");
+    expectFailure([&] { client.list("/denied"); }, "denied directory was readable");
+    std::cout << "PASS UTF-8 directory, multi-page listing, filtered names, empty and denied directories\n";
+
+    const std::string remote{ "/资料 1/测试 data.bin" };
+    const fs::path local{ L"测试 data.bin" };
+    const auto data = readFile("input.bin");
+    client.upload("input.bin", remote);
+    const auto children = client.list("/资料 1");
+    require(children.size() == 1 && !children[0].folder && children[0].name == "测试 data.bin", "uploaded entry missing");
+    expectFailure([&] { client.upload("empty", remote); }, "overwrote remote file");
+    client.download(remote, local);
+    expectFailure([&] { client.download("/empty", local); }, "overwrote local file");
+    require(readFile(local) == data, "binary mismatch after round trip");
+    client.upload("empty", "/zero");
+    client.download("/zero", "copy.zero");
+    require(readFile("copy.zero").empty(), "zero-length file mismatch");
+    std::cout << "PASS " << data.size() << "-byte round trip, empty file and no overwrite\n";
+
+    expectFailure([&] { client.upload("input.bin", "/fail-write"); }, "server write failure ignored");
+    expectFailure([&] { client.download("/fail-read", "partial"); }, "server read failure ignored");
+    require(!fs::exists("partial"), "incomplete local file left behind");
+    client.download(remote, "retry");
+    require(readFile("retry") == data, "session did not recover");
+    std::cout << "PASS failed write/read cleanup, continued transfers on same connection\n";
+
+    const auto start = std::chrono::steady_clock::now();
+    session.reset();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    require(elapsed < std::chrono::seconds{ 5 }, "silent peer stalled session teardown");
+    std::cout << "PASS silent peer shutdown in " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms\n";
+    return 0;
+}
+catch (const std::exception& error)
+{
+    std::cerr << "FAIL " << error.what() << '\n';
+    return 1;
+}

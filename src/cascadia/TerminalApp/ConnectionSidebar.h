@@ -17,6 +17,7 @@ namespace winrt::TerminalApp::implementation
 
         std::function<bool(const hstring&)> Launch;
         std::function<void()> FocusTerminal;
+        std::function<bool(const hstring&, const hstring&, const hstring&, bool)> LaunchTool;
 
     private:
         struct Row
@@ -37,6 +38,25 @@ namespace winrt::TerminalApp::implementation
         void _saveConnection();
         void _finishSave();
         void _removeConnection();
+        hstring _sshAlias(const hstring& id);
+        void _showTools();
+        void _runTool(bool sftp);
+        void _changeCredential(bool remove);
+        struct FileTask
+        {
+            hstring id, alias, key, host, port, user, pin, remote, local;
+            enum class Kind { List, Upload, Download } kind;
+        };
+        std::vector<FileTask> _fileTasks;
+        std::vector<std::pair<hstring, bool>> _files;
+        hstring _listedPath;
+        bool _transferring{};
+        winrt::fire_and_forget _dropFiles(Windows::UI::Xaml::DragEventArgs args);
+        void _queueFile(FileTask::Kind kind);
+        winrt::fire_and_forget _processFiles();
+        hstring _toolId;
+        hstring _toolAlias;
+        hstring _credentialId;
         hstring _selectedConnection();
         hstring _selectedGroup();
 

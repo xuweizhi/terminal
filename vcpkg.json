@@ -9,6 +9,7 @@
       "description": "Components required for Windows Terminal; separated out to make the Windows conhost build work",
       "dependencies": [
         "jsoncpp",
+        { "name": "libssh2", "default-features": false },
         "cli11",
         "cmark",
         "wil"

@@ -3,6 +3,8 @@
 
 #include "pch.h"
 #include <set>
+#include "SftpClient.h"
+#include "../TerminalSettingsModel/CredentialVault.h"
 #include "ConnectionSidebar.h"
 #include "ConnectionSidebar.g.cpp"
 #include "AppLogic.h"
@@ -213,6 +215,363 @@ namespace winrt::TerminalApp::implementation
         ConnectionMessage().Text(L"打开失败，请检查配置和目录。");
     }
 
+    hstring ConnectionSidebar::_sshAlias(const hstring& id)
+    {
+        if (id.empty())
+        {
+            return {};
+        }
+        const auto profile = _settings.FindProfile(guid{ id });
+        if (!profile || (profile.Source() != source && profile.Source() != L"Windows.Terminal.SSH"))
+        {
+            return {};
+        }
+        const auto command = profile.Commandline();
+        const std::wstring_view line{ command };
+        const auto split = line.rfind(L"\" ");
+        if (split == line.npos || !line.starts_with(L"\"") || line.find(L'"', 1) != split)
+        {
+            return {};
+        }
+        const auto alias = line.substr(split + 2);
+        if (!validAlias(alias) || alias.find(L':') != alias.npos ||
+            !til::equals_insensitive_ascii(std::filesystem::path{ line.substr(1, split - 1) }.filename().native(), L"ssh.exe"))
+        {
+            return {};
+        }
+        if (profile.Source() == source &&
+            section(load(directory()), L"items").GetNamedObject(id).GetNamedString(L"ssh", L"") != alias)
+        {
+            return {};
+        }
+        return hstring{ alias };
+    }
+
+    namespace
+    {
+        bool validFingerprint(std::wstring_view pin)
+        {
+            // OpenSSH prints 32 SHA-256 bytes as 43 unpadded Base64 characters.
+            // The last character encodes four bits, with the low two bits zero.
+            constexpr std::wstring_view prefix{ L"SHA256:" };
+            constexpr std::wstring_view alphabet{ L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" };
+            return pin.size() == prefix.size() + 43 && pin.starts_with(prefix) &&
+                   pin.find_first_not_of(alphabet, prefix.size()) == pin.npos &&
+                   alphabet.find(pin.back()) % 4 == 0;
+        }
+
+        hstring binding(const hstring& alias, const hstring& host, const hstring& port, const hstring& user, const hstring& pin)
+        {
+            if (!validAlias(host) || !validPort(port) || user.empty() || !validFingerprint(pin) ||
+                std::wstring_view{ user }.find_first_of(L"\r\n") != std::wstring_view::npos)
+            {
+                return {};
+            }
+            return alias + L"\n" + host + L"\n" + port + L"\n" + user + L"\n" + pin;
+        }
+
+        CredentialVault profileVault(const hstring& id)
+        {
+            const auto base = wil::ExpandEnvironmentStringsW<std::wstring>(L"%LOCALAPPDATA%");
+            THROW_HR_IF(E_INVALIDARG, !std::filesystem::path{ base }.is_absolute());
+            return CredentialVault{ std::filesystem::path{ base } / L"TerminalConnections" / L"Vault" / to_hstring(guid{ id }).c_str() };
+        }
+    }
+
+    void ConnectionSidebar::_queueFile(FileTask::Kind kind)
+    {
+        const auto endpoint = section(load(directory()), L"sftp").GetNamedObject(_toolId, JsonObject{});
+        FileTask task{ _toolId, _toolAlias, _credentialId, FileHost().Text(), FilePort().Text(), FileUser().Text(),
+                       FilePin().Text(), RemotePath().Text(), LocalPath().Text(), kind };
+        const auto target = binding(task.alias, task.host, task.port, task.user, task.pin);
+        if (task.key.empty() || target.empty() || target != endpoint.GetNamedString(L"binding", L"") || _sshAlias(task.id) != task.alias)
+        {
+            TransferState().Text(L"请核对主机、端口、用户名和指纹，重新保存密码。");
+            return;
+        }
+        if (_fileTasks.size() >= 64 || task.remote.empty() || task.remote.front() != L'/')
+        {
+            TransferState().Text(L"请输入绝对远程目录，队列最多等待 64 项。");
+            return;
+        }
+        if (kind != FileTask::Kind::List)
+        {
+            const std::filesystem::path path{ task.local.c_str() };
+            if (!path.is_absolute() || !path.has_filename() || task.remote != _listedPath)
+            {
+                TransferState().Text(L"请先读取目标目录，并输入完整本地文件路径。");
+                return;
+            }
+            const auto index = static_cast<size_t>(RemoteFiles().SelectedIndex());
+            if (kind == FileTask::Kind::Download && (index >= _files.size() || _files[index].second))
+            {
+                TransferState().Text(L"请选择要下载的文件。");
+                return;
+            }
+            const auto name = kind == FileTask::Kind::Download ? _files[index].first : hstring{ path.filename().native() };
+            task.remote = task.remote + (task.remote.back() == L'/' ? L"" : L"/") + name;
+        }
+        _fileTasks.emplace_back(std::move(task));
+        if (!_transferring)
+        {
+            _processFiles();
+        }
+        else
+        {
+            TransferState().Text(L"等待任务数 " + to_hstring(_fileTasks.size()));
+        }
+    }
+
+    winrt::fire_and_forget ConnectionSidebar::_processFiles()
+    {
+        const auto lifetime = get_strong();
+        const auto dispatcher = Dispatcher();
+        _transferring = true;
+        try
+        {
+            while (!_fileTasks.empty())
+            {
+                const auto task = std::move(_fileTasks.front());
+                _fileTasks.erase(_fileTasks.begin());
+                TransferState().Text(L"处理中 · " + task.remote);
+                std::vector<SftpClient::Entry> entries;
+                hstring status{ L"完成" };
+                bool success = false;
+                co_await resume_background();
+                try
+                {
+                    SftpClient client;
+                    const auto actual = client.connect(til::u16u8(task.host), til::u16u8(task.port));
+                    if (actual != til::u16u8(task.pin))
+                    {
+                        status = L"主机指纹不匹配，未发送密码";
+                    }
+                    else
+                    {
+                        const auto user = til::u16u8(task.user);
+                        profileVault(task.id).use(guid{ task.key }, binding(task.alias, task.host, task.port, task.user, task.pin),
+                                                  [&](std::string_view secret) { client.login(user, secret); });
+                        const auto path = til::u16u8(task.remote);
+                        switch (task.kind)
+                        {
+                        case FileTask::Kind::List:
+                            entries = client.list(path);
+                            break;
+                        case FileTask::Kind::Upload:
+                            client.upload(task.local.c_str(), path);
+                            break;
+                        case FileTask::Kind::Download:
+                            client.download(path, task.local.c_str());
+                            break;
+                        }
+                        success = true;
+                    }
+                }
+                catch (...)
+                {
+                    status = L"失败，请检查连接、认证、路径或同名文件";
+                }
+                co_await wil::resume_foreground(dispatcher);
+                if (task.kind == FileTask::Kind::List && task.id == _toolId && task.remote == RemotePath().Text())
+                {
+                    RemoteFiles().Items().Clear();
+                    _files.clear();
+                    _listedPath.clear();
+                    if (success && task.key == _credentialId)
+                    {
+                        for (const auto& entry : entries)
+                        {
+                            const hstring name{ til::u8u16(entry.name) };
+                            if (til::u16u8(name) != entry.name)
+                            {
+                                continue;
+                            }
+                            _files.emplace_back(name, entry.folder);
+                            RemoteFiles().Items().Append(box_value((entry.folder ? L"▸ " : L"   ") + name));
+                        }
+                        _listedPath = task.remote;
+                    }
+                }
+                const auto log = TransferLog().Items();
+                log.InsertAt(0, box_value(status + L" · " + task.alias + L" · " + task.remote));
+                if (log.Size() > 64)
+                {
+                    log.RemoveAtEnd();
+                }
+                TransferState().Text(status);
+            }
+        }
+        catch (...)
+        {
+            _transferring = false;
+            co_return;
+        }
+        _transferring = false;
+    }
+
+
+    winrt::fire_and_forget ConnectionSidebar::_dropFiles(Windows::UI::Xaml::DragEventArgs args)
+    {
+        const auto lifetime = get_strong();
+        const auto deferral = args.GetDeferral();
+        const auto finish = wil::scope_exit([&]() noexcept { try { deferral.Complete(); } CATCH_LOG(); });
+        try
+        {
+            const auto id = _toolId;
+            const auto key = _credentialId;
+            const auto path = _listedPath;
+            const auto files = co_await args.DataView().GetStorageItemsAsync();
+            if (id != _toolId || key != _credentialId || path.empty() || path != _listedPath ||
+                path != RemotePath().Text() || ToolPanel().Visibility() != Visibility::Visible)
+            {
+                TransferState().Text(L"请先读取要上传到的目录。");
+                co_return;
+            }
+            for (const auto& file : files)
+            {
+                if (file.IsOfType(Windows::Storage::StorageItemTypes::File))
+                {
+                    LocalPath().Text(file.Path());
+                    _queueFile(FileTask::Kind::Upload);
+                }
+            }
+        }
+        catch (...)
+        {
+            TransferState().Text(L"无法读取拖入的文件。");
+        }
+    }
+
+    void ConnectionSidebar::_showTools()
+    {
+        _toolId = _selectedConnection();
+        _toolAlias = _sshAlias(_toolId);
+        if (_toolAlias.empty())
+        {
+            ConnectionMessage().Text(L"请选择使用标准 SSH 别名的连接。");
+            return;
+        }
+        _credentialId = section(load(directory()), L"credentials").GetNamedString(_toolId, L"");
+        const auto endpoint = section(load(directory()), L"sftp").GetNamedObject(_toolId, JsonObject{});
+        FileHost().Text(endpoint.GetNamedString(L"host", _toolAlias));
+        FilePort().Text(endpoint.GetNamedString(L"port", L"22"));
+        FileUser().Text(endpoint.GetNamedString(L"user", L""));
+        FilePin().Text(endpoint.GetNamedString(L"pin", L""));
+        RemotePath().Text(L"/");
+        LocalPath().Text(L"");
+        _files.clear();
+        _listedPath.clear();
+        RemoteFiles().Items().Clear();
+        ToolTarget().Text(L"SSH  /  " + _toolAlias);
+        ToolStatus().Text(_credentialId.empty() ? L"未保存凭证" : L"已保存凭证，重新保存将替换");
+        ToolErase().IsEnabled(!_credentialId.empty());
+        ToolPassword().Password(L"");
+        ToolLocal().Text(L"");
+        ToolRemote().Text(L"");
+        ToolHost().Text(L"127.0.0.1");
+        ToolMessage().Text(L"");
+        ConnectionBrowser().Visibility(Visibility::Collapsed);
+        ToolPanel().Visibility(Visibility::Visible);
+        ToolSftp().Focus(FocusState::Programmatic);
+    }
+
+    void ConnectionSidebar::_runTool(bool sftp)
+    {
+        const auto command = sshToolCommand(_toolAlias, sftp, ToolLocal().Text(), ToolHost().Text(), ToolRemote().Text());
+        if (command.empty())
+        {
+            ToolMessage().Text(L"请填写有效主机和 1–65535 的端口号。");
+            return;
+        }
+        const auto title = sftp ? L"SFTP · " + _toolAlias : L"转发 " + ToolLocal().Text() + L" · " + _toolAlias;
+        if (_sshAlias(_toolId) != _toolAlias || !LaunchTool || !LaunchTool(_toolId, hstring{ command }, title, sftp))
+        {
+            ToolMessage().Text(L"无法启动，请重新选择连接。");
+            return;
+        }
+        ToolPassword().Password(L"");
+        ToolMessage().Text(L"请在终端中确认认证和连接结果。");
+    }
+
+    void ConnectionSidebar::_changeCredential(bool remove)
+    {
+        THROW_HR_IF(E_INVALIDARG, _toolAlias.empty() || _sshAlias(_toolId) != _toolAlias);
+        // Scope deletion to the selected profile, even if another GUID is copied into JSON.
+        const auto vault = profileVault(_toolId);
+        const auto previous = _credentialId;
+        const auto target = binding(_toolAlias, FileHost().Text(), FilePort().Text(), FileUser().Text(), FilePin().Text());
+        if (!remove && target.empty())
+        {
+            ToolPassword().Password(L"");
+            ToolMessage().Text(L"请检查主机、端口、用户名及 SHA256 指纹。");
+            return;
+        }
+        hstring next;
+        auto rollback = wil::scope_exit([&]() noexcept {
+            if (!next.empty())
+            {
+                try
+                {
+                    vault.erase(guid{ next });
+                }
+                CATCH_LOG();
+            }
+        });
+        if (!remove)
+        {
+            auto secret = til::u16u8(ToolPassword().Password());
+            const auto wipe = wil::scope_exit([&]() noexcept { SecureZeroMemory(secret.data(), secret.size()); });
+            ToolPassword().Password(L"");
+            next = to_hstring(vault.store(target, secret));
+        }
+        update(directory(), [&](const auto& root) {
+            const auto credentials = section(root, L"credentials");
+            THROW_HR_IF(E_CHANGED_STATE, credentials.GetNamedString(_toolId, L"") != previous);
+            const auto endpoints = section(root, L"sftp");
+            if (endpoints.HasKey(_toolId))
+            {
+                endpoints.Remove(_toolId);
+            }
+            if (!remove)
+            {
+                JsonObject endpoint;
+                put(endpoint, L"binding", target);
+                put(endpoint, L"host", FileHost().Text());
+                put(endpoint, L"port", FilePort().Text());
+                put(endpoint, L"user", FileUser().Text());
+                put(endpoint, L"pin", FilePin().Text());
+                endpoints.SetNamedValue(_toolId, endpoint);
+            }
+            if (remove)
+            {
+                credentials.Remove(_toolId);
+            }
+            else
+            {
+                put(credentials, _toolId, next);
+            }
+        });
+        rollback.release();
+        _listedPath.clear();
+        _files.clear();
+        RemoteFiles().Items().Clear();
+        _credentialId = next;
+        ToolErase().IsEnabled(!next.empty());
+        ToolStatus().Text(remove ? L"未保存凭证" : L"已保存凭证，重新保存将替换");
+        ToolMessage().Text(L"");
+        if (!previous.empty())
+        {
+            try
+            {
+                vault.erase(guid{ previous });
+            }
+            catch (...)
+            {
+                ToolMessage().Text(L"引用已更新，但旧凭证文件未能清除。");
+            }
+        }
+    }
+
     ConnectionSidebar::ConnectionSidebar()
     {
         InitializeComponent();
@@ -227,6 +586,7 @@ namespace winrt::TerminalApp::implementation
                     catch (...)
                     {
                         self->ConnectionMessage().Text(L"读写失败，请检查连接文件或重试。");
+                        self->ToolMessage().Text(L"操作失败，请检查输入或重新打开 SSH 工具。");
                         self->EditorMessage().Text(L"无法保存，请检查输入和文件权限。");
                     }
                 }
@@ -235,12 +595,17 @@ namespace winrt::TerminalApp::implementation
         ConnectionsToggle().Click(bind([](ConnectionSidebar& self) {
             const auto show = self.ConnectionsBody().Visibility() == Visibility::Collapsed;
             const auto state = show ? Visibility::Visible : Visibility::Collapsed;
+            self.ToolPassword().Password(L"");
             self.ConnectionsBody().Visibility(state);
             self.ConnectionsTitle().Visibility(state);
             if (show)
             {
                 self._refreshConnections();
-                if (self.ConnectionEditor().Visibility() == Visibility::Visible)
+                if (self.ToolPanel().Visibility() == Visibility::Visible)
+                {
+                    self.ToolSftp().Focus(FocusState::Programmatic);
+                }
+                else if (self.ConnectionEditor().Visibility() == Visibility::Visible)
                 {
                     self.EntryName().Focus(FocusState::Programmatic);
                 }
@@ -306,6 +671,60 @@ namespace winrt::TerminalApp::implementation
                 }
             }
         });
+        RemoteFiles().AllowDrop(true);
+        RemoteFiles().DragOver([](auto&&, const Windows::UI::Xaml::DragEventArgs& e) {
+            using namespace Windows::ApplicationModel::DataTransfer;
+            if (e.DataView().Contains(StandardDataFormats::StorageItems()))
+            {
+                e.AcceptedOperation(DataPackageOperation::Copy);
+                e.Handled(true);
+            }
+        });
+        RemoteFiles().Drop([weak = get_weak()](auto&&, const Windows::UI::Xaml::DragEventArgs& e) {
+            e.Handled(true);
+            if (const auto self = weak.get())
+            {
+                self->_dropFiles(e);
+            }
+        });
+        FileList().Click(bind([](ConnectionSidebar& self) { self._queueFile(FileTask::Kind::List); }));
+        FilePut().Click(bind([](ConnectionSidebar& self) { self._queueFile(FileTask::Kind::Upload); }));
+        FileGet().Click(bind([](ConnectionSidebar& self) { self._queueFile(FileTask::Kind::Download); }));
+        FileClear().Click(bind([](ConnectionSidebar& self) {
+            self._fileTasks.clear();
+            self.TransferState().Text(L"已清除等待任务，正在执行的任务将继续。");
+        }));
+        FileUp().Click(bind([](ConnectionSidebar& self) {
+            auto path = std::wstring{ self.RemotePath().Text() };
+            while (path.size() > 1 && path.back() == L'/')
+            {
+                path.pop_back();
+            }
+            const auto pos = path.rfind(L'/');
+            self.RemotePath().Text(pos == path.npos || !pos ? hstring{ L"/" } : hstring{ path.substr(0, pos) });
+            self._queueFile(FileTask::Kind::List);
+        }));
+        RemoteFiles().DoubleTapped(bind([](ConnectionSidebar& self) {
+            const auto i = static_cast<size_t>(self.RemoteFiles().SelectedIndex());
+            if (i < self._files.size() && self._files[i].second && !self._listedPath.empty())
+            {
+                self.RemotePath().Text(self._listedPath + (self._listedPath.back() == L'/' ? L"" : L"/") + self._files[i].first);
+                self._queueFile(FileTask::Kind::List);
+            }
+        }));
+        ToolOpen().Click(bind([](ConnectionSidebar& self) { self._showTools(); }));
+        ToolSftp().Click(bind([](ConnectionSidebar& self) { self._runTool(true); }));
+        ToolTunnel().Click(bind([](ConnectionSidebar& self) { self._runTool(false); }));
+        ToolSave().Click(bind([](ConnectionSidebar& self) { self._changeCredential(false); }));
+        ToolErase().Click(bind([](ConnectionSidebar& self) {
+            self.ToolPassword().Password(L"");
+            self._changeCredential(true);
+        }));
+        ToolBack().Click(bind([](ConnectionSidebar& self) {
+            self.ToolPassword().Password(L"");
+            self.ToolPanel().Visibility(Visibility::Collapsed);
+            self._closeEditor();
+        }));
         ConnectionLaunch().Click(bind([](ConnectionSidebar& self) { self._openConnection(); }));
         ConnectionStar().Click(bind([](ConnectionSidebar& self) {
             const auto id = self._selectedConnection();
@@ -347,6 +766,11 @@ namespace winrt::TerminalApp::implementation
             ConnectionMessage().Text(L"只可删除手动创建的连接。");
             return;
         }
+        if (section(load(directory()), L"credentials").HasKey(id))
+        {
+            ConnectionMessage().Text(L"请先在 SSH 工具中移除凭证。");
+            return;
+        }
         if (_pendingRemoval != id)
         {
             _pendingRemoval = id;
@@ -354,6 +778,7 @@ namespace winrt::TerminalApp::implementation
             return;
         }
         update(directory(), [&](const auto& root) {
+            THROW_HR_IF(E_CHANGED_STATE, section(root, L"credentials").HasKey(id));
             for (const auto key : { L"items", L"favorites", L"recent" })
             {
                 const auto values = section(root, key);
@@ -494,7 +919,14 @@ namespace winrt::TerminalApp::implementation
             }
         }
         bool needsDirectory = false;
+        bool hasCredential = false;
         update(directory(), [&](const auto& data) {
+            if (!_editingGroup && section(data, L"credentials").HasKey(_editingConnection) &&
+                section(data, L"items").GetNamedObject(_editingConnection).GetNamedString(L"ssh", L"") != alias)
+            {
+                hasCredential = true;
+                return;
+            }
             if (_editingGroup && cwd.empty())
             {
                 // Without a directory these projects would disappear at the next reload.
@@ -511,6 +943,11 @@ namespace winrt::TerminalApp::implementation
             }
             section(data, _editingGroup ? L"groups" : L"items").SetNamedValue(_editingGroup ? name : _editingConnection, item);
         });
+        if (hasCredential)
+        {
+            EditorMessage().Text(L"更换 SSH 别名前请先移除已保存凭证。");
+            return;
+        }
         if (needsDirectory)
         {
             EditorMessage().Text(L"组内项目还在继承工作目录。请保留目录或先为项目单独设置。");
