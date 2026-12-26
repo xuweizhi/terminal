@@ -76,6 +76,45 @@
                            Grid.Row="2"
                            x:Load="False" />
 
+        <ContentDialog x:Name="QuickCommandsDialog"
+                       Grid.Row="2"
+                       x:Load="False"
+                       Title="快捷命令">
+            <StackPanel Spacing="8">
+                <TextBlock x:Name="QuickTarget" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <TextBox x:Name="QuickSearch"
+                         AutomationProperties.Name="搜索快捷命令"
+                         PlaceholderText="搜索分组或命令名称" />
+                <mux:TreeView x:Name="QuickTree"
+                              Height="168"
+                              AutomationProperties.Name="命令片段"
+                              CanDragItems="False"
+                              CanReorderItems="False"
+                              SelectionMode="Single" />
+                <TextBlock x:Name="QuickStatus" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" />
+                <ScrollViewer x:Name="QuickScroll"
+                              MaxHeight="104"
+                              Padding="8"
+                              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                              Visibility="Collapsed">
+                    <TextBlock x:Name="QuickPreview"
+                               AutomationProperties.Name="填入内容"
+                               FontFamily="Cascadia Mono, Consolas"
+                               TextWrapping="Wrap" />
+                </ScrollViewer>
+                <TextBlock FontSize="12" Text="先确认光标在命令行。内容会直接交给前台程序，保留已有输入，不附加回车。" TextWrapping="Wrap" />
+                <Grid Margin="0,8,0,0" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="QuickCancel" HorizontalAlignment="Stretch" Content="取消" />
+                    <Button x:Name="QuickInsert" Grid.Column="1" HorizontalAlignment="Stretch"
+                            Content="填入" IsEnabled="False" Style="{ThemeResource AccentButtonStyle}" />
+                </Grid>
+            </StackPanel>
+        </ContentDialog>
+
         <ContentDialog x:Name="ConfirmCloseDialog"
                        Grid.Row="2"
                        x:Load="False"

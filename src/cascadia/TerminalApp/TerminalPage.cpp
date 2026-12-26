@@ -272,6 +272,7 @@ namespace winrt::TerminalApp::implementation
     void TerminalPage::SetSettings(CascadiaSettings settings, bool needRefreshUI)
     {
         assert(Dispatcher().HasThreadAccess());
+        _InvalidateQuickCommands();
         if (_settings == nullptr)
         {
             // Create this only on the first time we load the settings.
@@ -422,6 +423,12 @@ namespace winrt::TerminalApp::implementation
         // Hookup our event handlers to the ShortcutActionDispatch
         _RegisterActionCallbacks();
         const auto sidebar = winrt::get_self<implementation::ConnectionSidebar>(Connections());
+        sidebar->QuickCommandsOpen().Click([weak = get_weak()](auto&&, auto&&) {
+            if (const auto page = weak.get())
+            {
+                page->_ShowQuickCommands();
+            }
+        });
         sidebar->Launch = [weakThis = get_weak()](const hstring& id) {
             if (const auto page = weakThis.get())
             {
@@ -2868,6 +2875,10 @@ namespace winrt::TerminalApp::implementation
     void TerminalPage::_activePaneChanged(winrt::TerminalApp::Tab sender,
                                           Windows::Foundation::IInspectable /*args*/)
     {
+        if (_quickCommandsOpen && sender == _GetFocusedTab())
+        {
+            _InvalidateQuickCommands();
+        }
         if (const auto tab{ _GetTabImpl(sender) })
         {
             // Possibly update the icon of the tab.
@@ -5482,6 +5493,10 @@ namespace winrt::TerminalApp::implementation
 
     void TerminalPage::WindowActivated(const bool activated)
     {
+        if (!activated)
+        {
+            _InvalidateQuickCommands();
+        }
         // Stash if we're activated. Use that when we reload
         // the settings, change active panes, etc.
         _activated = activated;
