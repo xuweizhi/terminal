@@ -4,6 +4,8 @@
 #include "pch.h"
 #include <set>
 #include "SftpClient.h"
+#include "SftpDrop.h"
+#include "ForwardListener.h"
 #include "../TerminalSettingsModel/CredentialVault.h"
 #include "ConnectionSidebar.h"
 #include "ConnectionSidebar.g.cpp"
@@ -278,7 +280,7 @@ namespace winrt::TerminalApp::implementation
         }
     }
 
-    void ConnectionSidebar::_queueFile(FileTask::Kind kind)
+    void ConnectionSidebar::_queueFile(FileTask::Kind kind, const std::vector<std::filesystem::path>& uploads)
     {
         const auto endpoint = section(load(directory()), L"sftp").GetNamedObject(_toolId, JsonObject{});
         FileTask task{ _toolId, _toolAlias, _credentialId, FileHost().Text(), FilePort().Text(), FileUser().Text(),
@@ -289,29 +291,45 @@ namespace winrt::TerminalApp::implementation
             TransferState().Text(L"请核对主机、端口、用户名和指纹，重新保存密码。");
             return;
         }
-        if (_fileTasks.size() >= 64 || task.remote.empty() || task.remote.front() != L'/')
+        if (_fileTasks.size() >= MaxWaitingTransfers || task.remote.empty() || task.remote.front() != L'/')
         {
             TransferState().Text(L"请输入绝对远程目录，队列最多等待 64 项。");
             return;
         }
-        if (kind != FileTask::Kind::List)
+        if (!uploads.empty())
         {
-            const std::filesystem::path path{ task.local.c_str() };
-            if (!path.is_absolute() || !path.has_filename() || task.remote != _listedPath)
+            // Stage every task before publishing the batch or starting the worker.
+            std::vector<FileTask> batch;
+            const auto prefix = task.remote + (task.remote.back() == L'/' ? L"" : L"/");
+            for (const auto& path : uploads)
             {
-                TransferState().Text(L"请先读取目标目录，并输入完整本地文件路径。");
-                return;
+                task.local = path.c_str();
+                task.remote = prefix + hstring{ path.filename().native() };
+                batch.emplace_back(task);
             }
-            const auto index = static_cast<size_t>(RemoteFiles().SelectedIndex());
-            if (kind == FileTask::Kind::Download && (index >= _files.size() || _files[index].second))
-            {
-                TransferState().Text(L"请选择要下载的文件。");
-                return;
-            }
-            const auto name = kind == FileTask::Kind::Download ? _files[index].first : hstring{ path.filename().native() };
-            task.remote = task.remote + (task.remote.back() == L'/' ? L"" : L"/") + name;
+            _fileTasks.insert(_fileTasks.end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
         }
-        _fileTasks.emplace_back(std::move(task));
+        else
+        {
+            if (kind != FileTask::Kind::List)
+            {
+                const std::filesystem::path path{ task.local.c_str() };
+                if (!path.is_absolute() || !path.has_filename() || task.remote != _listedPath)
+                {
+                    TransferState().Text(L"请先读取目标目录，并输入完整本地文件路径。");
+                    return;
+                }
+                const auto index = static_cast<size_t>(RemoteFiles().SelectedIndex());
+                if (kind == FileTask::Kind::Download && (index >= _files.size() || _files[index].second))
+                {
+                    TransferState().Text(L"请选择要下载的文件。");
+                    return;
+                }
+                const auto name = kind == FileTask::Kind::Download ? _files[index].first : hstring{ path.filename().native() };
+                task.remote = task.remote + (task.remote.back() == L'/' ? L"" : L"/") + name;
+            }
+            _fileTasks.emplace_back(std::move(task));
+        }
         if (!_transferring)
         {
             _processFiles();
@@ -427,14 +445,23 @@ namespace winrt::TerminalApp::implementation
                 TransferState().Text(L"请先读取要上传到的目录。");
                 co_return;
             }
-            for (const auto& file : files)
+            std::vector<std::filesystem::path> paths;
+            if (files.Size() <= MaxWaitingTransfers)
             {
-                if (file.IsOfType(Windows::Storage::StorageItemTypes::File))
+                for (const auto& file : files)
                 {
-                    LocalPath().Text(file.Path());
-                    _queueFile(FileTask::Kind::Upload);
+                    paths.emplace_back(file.IsOfType(Windows::Storage::StorageItemTypes::File) ? file.Path().c_str() : L"");
                 }
             }
+            const auto result = files.Size() > MaxWaitingTransfers ? DropResult::Full : validateDrop(_fileTasks.size(), paths);
+            if (result != DropResult::Ready)
+            {
+                TransferState().Text(result == DropResult::Full ?
+                                         L"队列空间不足，整批未上传。最多等待 64 项。" :
+                                         L"请只拖入有完整路径的文件，不支持文件夹。整批未上传。");
+                co_return;
+            }
+            _queueFile(FileTask::Kind::Upload, paths);
         }
         catch (...)
         {
@@ -466,6 +493,8 @@ namespace winrt::TerminalApp::implementation
         ToolStatus().Text(_credentialId.empty() ? L"未保存凭证" : L"已保存凭证，重新保存将替换");
         ToolErase().IsEnabled(!_credentialId.empty());
         ToolPassword().Password(L"");
+        ForwardMessage().Text(L"");
+        _refreshForwards();
         ToolLocal().Text(L"");
         ToolRemote().Text(L"");
         ToolHost().Text(L"127.0.0.1");
@@ -475,6 +504,126 @@ namespace winrt::TerminalApp::implementation
         ToolSftp().Focus(FocusState::Programmatic);
     }
 
+    void ConnectionSidebar::_refreshForwards()
+    {
+        const auto group = GroupForProfile(guid{ _toolId });
+        ForwardShared().IsEnabled(!group.empty());
+        ForwardShared().IsChecked(false);
+        ForwardShared().Content(box_value(group.empty() ? hstring{ L"未分组" } : L"应用到分组 · " + group));
+        ForwardList().Items().Clear();
+        _forwardEntries.clear();
+        for (const auto& [port, rule] : forwardRules(load(directory()), _toolId, group))
+        {
+            _forwardEntries.push_back({ port, rule.host, rule.remote, rule.inherited });
+            ForwardList().Items().Append(box_value(port + L" → " + rule.host + L":" + rule.remote + (rule.inherited ? L" · 分组" : L"")));
+        }
+        _renderForwards();
+    }
+
+    void ConnectionSidebar::_changeForward(bool remove)
+    {
+        const ForwardRule rule{ ToolLocal().Text(), ToolHost().Text(), ToolRemote().Text() };
+        if (_sshAlias(_toolId) != _toolAlias || sshToolCommand(_toolAlias, false, rule.local, rule.host, rule.remote).empty())
+        {
+            ForwardMessage().Text(L"请检查连接、主机和端口。");
+            return;
+        }
+        const bool shared = ForwardShared().IsChecked().Value();
+        const hstring scope{ shared ? L"groupForwards" : L"forwards" };
+        const auto owner = shared ? GroupForProfile(guid{ _toolId }) : _toolId;
+        bool changed = false;
+        update(directory(), [&](const auto& root) {
+            if (remove)
+            {
+                const auto entries = section(section(root, scope), owner);
+                const auto value = entries.GetNamedObject(rule.local, JsonObject{});
+                if (value.GetNamedString(L"host", L"") == rule.host && value.GetNamedString(L"port", L"") == rule.remote)
+                {
+                    entries.Remove(rule.local);
+                    changed = true;
+                }
+            }
+            else
+            {
+                rule.save(root, scope, owner);
+                changed = true;
+            }
+        });
+        _refreshForwards();
+        ForwardMessage().Text(!changed ? L"未找到匹配规则，请重新选择。" :
+                              remove ? L"已删除。运行中的转发不受影响。" : L"已保存。同端口优先使用本连接规则。");
+    }
+
+    void ConnectionSidebar::_renderForwards()
+    {
+        hstring summary;
+        for (const auto& [key, status] : _forwardStates)
+        {
+            if (key.first == _toolId)
+            {
+                summary = summary + key.second + L" → " + status.text + L"\n";
+            }
+        }
+        ForwardState().Text(summary);
+    }
+
+    winrt::fire_and_forget ConnectionSidebar::_watchForward(Microsoft::Terminal::TerminalConnection::ConptyConnection connection, hstring id, hstring local, hstring target)
+    try
+    {
+        using Microsoft::Terminal::TerminalConnection::ConnectionState;
+        const auto weak = get_weak();
+        const auto dispatcher = Dispatcher();
+        const auto port = static_cast<unsigned short>(_wtoi(local.c_str()));
+        const auto key = std::make_pair(id, local);
+        // A quick restart can reuse the port before the previous poll observes the exit.
+        const auto generation = ++_forwardStates[key].generation;
+        bool listened = false;
+        for (;;)
+        {
+            auto self = weak.get();
+            if (!self || self->_forwardStates[key].generation != generation)
+            {
+                co_return;
+            }
+            const auto state = connection.State();
+            const bool ended = state >= ConnectionState::Closing;
+            hstring status;
+            if (ended)
+            {
+                status = listened ? L"已停止" : L"启动失败，SSH 已退出，请检查认证和连接";
+            }
+            else
+            {
+                const auto handle = reinterpret_cast<HANDLE>(connection.RootProcessHandle());
+                const auto pid = handle ? GetProcessId(handle) : 0;
+                try
+                {
+                    const bool listening = pid && ownsLoopbackListener(pid, port);
+                    listened |= listening;
+                    status = listening ? L"监听中" : L"等待监听，请检查 SSH 标签";
+                }
+                catch (...)
+                {
+                    status = L"无法查询监听状态";
+                }
+            }
+            const auto text = target + L" · " + status;
+            if (self->_forwardStates[key].text != text)
+            {
+                self->_forwardStates[key].text = text;
+                self->_renderForwards();
+            }
+            if (ended)
+            {
+                co_return;
+            }
+            self = nullptr;
+            co_await winrt::resume_after(std::chrono::seconds{ 1 });
+            co_await wil::resume_foreground(dispatcher);
+        }
+    }
+    CATCH_LOG()
+
     void ConnectionSidebar::_runTool(bool sftp)
     {
         const auto command = sshToolCommand(_toolAlias, sftp, ToolLocal().Text(), ToolHost().Text(), ToolRemote().Text());
@@ -483,14 +632,29 @@ namespace winrt::TerminalApp::implementation
             ToolMessage().Text(L"请填写有效主机和 1–65535 的端口号。");
             return;
         }
+        ForwardMessage().Text(L"");
+        if (!sftp)
+        {
+            const auto port = static_cast<unsigned short>(_wtoi(ToolLocal().Text().c_str()));
+            if (const auto error = checkLoopbackPort(port))
+            {
+                ForwardMessage().Text(L"启动失败，本机端口被占用或无法绑定，错误码 " + to_hstring(error));
+                return;
+            }
+        }
+        Microsoft::Terminal::TerminalConnection::ConptyConnection connection{ nullptr };
         const auto title = sftp ? L"SFTP · " + _toolAlias : L"转发 " + ToolLocal().Text() + L" · " + _toolAlias;
-        if (_sshAlias(_toolId) != _toolAlias || !LaunchTool || !LaunchTool(_toolId, hstring{ command }, title, sftp))
+        if (_sshAlias(_toolId) != _toolAlias || !LaunchTool || !LaunchTool(_toolId, hstring{ command }, title, sftp, connection))
         {
             ToolMessage().Text(L"无法启动，请重新选择连接。");
             return;
         }
         ToolPassword().Password(L"");
-        ToolMessage().Text(L"请在终端中确认认证和连接结果。");
+        if (!sftp)
+        {
+            _watchForward(connection, _toolId, ToolLocal().Text(), ToolHost().Text() + L":" + ToolRemote().Text());
+        }
+        ToolMessage().Text(sftp ? L"请在终端中确认认证和连接结果。" : L"");
     }
 
     void ConnectionSidebar::_changeCredential(bool remove)
@@ -714,6 +878,20 @@ namespace winrt::TerminalApp::implementation
         }));
         ToolOpen().Click(bind([](ConnectionSidebar& self) { self._showTools(); }));
         ToolSftp().Click(bind([](ConnectionSidebar& self) { self._runTool(true); }));
+        ForwardSave().Click(bind([](ConnectionSidebar& self) { self._changeForward(false); }));
+        ForwardRemove().Click(bind([](ConnectionSidebar& self) { self._changeForward(true); }));
+        ForwardList().SelectionChanged(bind([](ConnectionSidebar& self) {
+            const auto index = static_cast<size_t>(self.ForwardList().SelectedIndex());
+            if (index < self._forwardEntries.size())
+            {
+                const auto& item = self._forwardEntries[index];
+                self.ToolLocal().Text(item.local);
+                self.ToolHost().Text(item.host);
+                self.ToolRemote().Text(item.remote);
+                self.ForwardShared().IsChecked(item.shared);
+                self.ForwardMessage().Text(L"");
+            }
+        }));
         ToolTunnel().Click(bind([](ConnectionSidebar& self) { self._runTool(false); }));
         ToolSave().Click(bind([](ConnectionSidebar& self) { self._changeCredential(false); }));
         ToolErase().Click(bind([](ConnectionSidebar& self) {
@@ -779,7 +957,7 @@ namespace winrt::TerminalApp::implementation
         }
         update(directory(), [&](const auto& root) {
             THROW_HR_IF(E_CHANGED_STATE, section(root, L"credentials").HasKey(id));
-            for (const auto key : { L"items", L"favorites", L"recent" })
+            for (const auto key : { L"items", L"favorites", L"recent", L"forwards" })
             {
                 const auto values = section(root, key);
                 if (values.HasKey(id))

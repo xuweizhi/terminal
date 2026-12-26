@@ -4,9 +4,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../../TerminalApp/SftpClient.h"
+#include "../../TerminalApp/SftpDrop.h"
 #include <objbase.h>
 #include <winrt/base.h>
 #include <wil/result.h>
+#include "../../TerminalApp/ForwardListener.h"
 #include "../../TerminalSettingsModel/CredentialVault.h"
 #include <algorithm>
 #include <chrono>
@@ -45,10 +47,41 @@ static std::string readFile(const fs::path& path)
     return { std::istreambuf_iterator<char>{ input }, {} };
 }
 
+static void verifyForwardListener()
+{
+    WSADATA data{};
+    require(WSAStartup(MAKEWORD(2, 2), &data) == 0, "Winsock initialization");
+    const auto cleanup = wil::scope_exit([] { WSACleanup(); });
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    {
+        const auto sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        const auto closeSocket = wil::scope_exit([&] { closesocket(sock); });
+        int size = sizeof(addr);
+        require(::bind(sock, reinterpret_cast<const sockaddr*>(&addr), size) == 0, "dynamic loopback bind");
+        require(getsockname(sock, reinterpret_cast<sockaddr*>(&addr), &size) == 0 && listen(sock, 1) == 0, "listen");
+        const auto port = ntohs(addr.sin_port);
+        require(ownsLoopbackListener(GetCurrentProcessId(), port), "expected listener owner");
+        require(!ownsLoopbackListener(0, port), "foreign listener owner");
+        require(checkLoopbackPort(port) != 0, "port conflict");
+    }
+    require(checkLoopbackPort(ntohs(addr.sin_port)) == 0, "port release");
+    std::cout << "PASS forward listener ownership, conflict and release\n";
+}
+
 int main(int argc, char** argv)
 try
 {
+    verifyForwardListener();
     require(argc == 3, "expected port and public host fingerprint");
+    const std::vector<fs::path> batch{ L"C:\\资料 1.txt", L"C:\\two.txt" };
+    require(validateDrop(62, batch) == DropResult::Ready, "exact capacity");
+    require(validateDrop(63, batch) == DropResult::Full, "partial batch accepted");
+    require(validateDrop(0, { batch.front(), {} }) == DropResult::Invalid, "folder or missing path accepted");
+    require(validateDrop(0, { L"relative" }) == DropResult::Invalid, "relative drop accepted");
+    require(validateDrop(0, {}) == DropResult::Invalid, "empty drop accepted");
+    std::cout << "PASS drop batch validation\n";
     const std::string port{ argv[1] };
     const std::string fingerprint{ argv[2] };
     const auto target = L"fixture@127.0.0.1:" + std::to_wstring(std::stoi(port));
@@ -113,6 +146,16 @@ try
     expectFailure([&] { client.upload("input.bin", "/fail-write"); }, "server write failure ignored");
     expectFailure([&] { client.download("/fail-read", "partial"); }, "server read failure ignored");
     require(!fs::exists("partial"), "incomplete local file left behind");
+    client.upload("input.bin", "/truncated");
+    expectFailure([&] { client.download("/truncated", "retry"); }, "premature EOF accepted");
+    require(!fs::exists("retry"), "truncated download left behind");
+    client.upload("input.bin", "/growing");
+    expectFailure([&] { client.download("/growing", "retry"); }, "oversized download accepted");
+    require(!fs::exists("retry"), "oversized download left behind");
+    client.upload("input.bin", "/unknown-size");
+    client.download("/unknown-size", "stream");
+    require(readFile("stream") == data, "missing size metadata prevented download");
+    std::cout << "PASS early EOF, file growth, partial cleanup and unknown-size streaming\n";
     client.download(remote, "retry");
     require(readFile("retry") == data, "session did not recover");
     std::cout << "PASS failed write/read cleanup, continued transfers on same connection\n";

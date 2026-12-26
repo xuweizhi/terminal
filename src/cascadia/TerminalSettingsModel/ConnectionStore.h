@@ -3,6 +3,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <winrt/Windows.Data.Json.h>
 #include <til/io.h>
 #include <til/unicode.h>
@@ -50,7 +51,8 @@ namespace TerminalConnections
         {
             return command.append(L"sftp.exe\" ").append(alias);
         }
-        if (!validPort(local) || !validPort(remote) || !validAlias(host) || host.find(L':') != std::wstring_view::npos)
+        if (!validPort(local) || !validPort(remote) || !validAlias(host) || host.find(L':') != std::wstring_view::npos ||
+            host.front() == L'.' || host.find(L"..") != std::wstring_view::npos)
         {
             return {};
         }
@@ -126,6 +128,45 @@ namespace TerminalConnections
             root.SetNamedValue(key, JsonObject{});
         }
         return root.GetNamedObject(key);
+    }
+
+    struct ForwardRule
+    {
+        hstring local, host, remote;
+        bool inherited{};
+
+        void save(const JsonObject& root, const hstring& scope, const hstring& owner) const
+        {
+            THROW_HR_IF(E_INVALIDARG, owner.empty() || sshToolCommand(L"check", false, local, host, remote).empty());
+            JsonObject value;
+            put(value, L"host", host);
+            put(value, L"port", remote);
+            section(section(root, scope), owner).SetNamedValue(local, value);
+        }
+    };
+
+    inline std::map<hstring, ForwardRule> forwardRules(const JsonObject& root, const hstring& id, const hstring& group)
+    {
+        std::map<hstring, ForwardRule> rules;
+        for (const bool inherited : { true, false })
+        {
+            const auto& owner = inherited ? group : id;
+            if (owner.empty())
+            {
+                continue;
+            }
+            const auto entries = root.GetNamedObject(inherited ? L"groupForwards" : L"forwards", JsonObject{}).GetNamedObject(owner, JsonObject{});
+            for (const auto& entry : entries)
+            {
+                const auto value = entries.GetNamedObject(entry.Key(), JsonObject{});
+                ForwardRule rule{ entry.Key(), value.GetNamedString(L"host", L""), value.GetNamedString(L"port", L""), inherited };
+                if (!sshToolCommand(L"check", false, rule.local, rule.host, rule.remote).empty())
+                {
+                    rules[rule.local] = rule;
+                }
+            }
+        }
+        return rules;
     }
 
     template<typename F>

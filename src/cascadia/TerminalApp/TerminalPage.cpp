@@ -431,19 +431,25 @@ namespace winrt::TerminalApp::implementation
             }
             return false;
         };
-        sidebar->LaunchTool = [weakThis = get_weak()](const hstring& id, const hstring& command, const hstring& title, bool split) {
+        sidebar->LaunchTool = [weakThis = get_weak()](const hstring& id, const hstring& command, const hstring& title, bool split, TerminalConnection::ConptyConnection& connection) {
             if (const auto page = weakThis.get())
             {
                 NewTerminalArgs args;
                 args.Profile(id);
                 args.Commandline(command);
                 args.TabTitle(title);
-                if (!split)
-                {
-                    return page->_OpenNewTab(args) == S_OK;
-                }
                 if (const auto pane = page->_MakePane(args))
                 {
+                    if (!split)
+                    {
+                        const auto control = pane->GetTerminalControl();
+                        if (!control || !(connection = control.Connection().try_as<TerminalConnection::ConptyConnection>()))
+                        {
+                            return false;
+                        }
+                        page->_CreateNewTabFromPane(pane);
+                        return true;
+                    }
                     page->_SplitPane(page->_GetFocusedTabImpl(), SplitDirection::Right, 0.5f, pane);
                     return true;
                 }

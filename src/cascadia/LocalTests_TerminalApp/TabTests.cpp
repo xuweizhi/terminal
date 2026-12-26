@@ -15,6 +15,7 @@
 #include "../TerminalApp/ContentManager.h"
 #include "CppWinrtTailored.h"
 #include "../TerminalSettingsModel/ConnectionStore.h"
+#include "../TerminalApp/ForwardListener.h"
 
 using namespace Microsoft::Console;
 using namespace TerminalApp;
@@ -1045,6 +1046,47 @@ namespace TerminalAppLocalTests
             VERIFY_IS_TRUE(page->Connections().FindName(L"TransferState").as<TextBlock>().Text() == L"请核对主机、端口、用户名和指纹，重新保存密码。");
         });
         invokeSidebarButton(page, L"ToolErase");
+        WSADATA socketData{};
+        VERIFY_ARE_EQUAL(0, WSAStartup(MAKEWORD(2, 2), &socketData));
+        const auto cleanup = wil::scope_exit([] { WSACleanup(); });
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        {
+            const auto sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            const auto closeSocket = wil::scope_exit([&] { closesocket(sock); });
+            VERIFY_ARE_EQUAL(0, ::bind(sock, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)));
+            int size = sizeof(addr);
+            VERIFY_ARE_EQUAL(0, getsockname(sock, reinterpret_cast<sockaddr*>(&addr), &size));
+            VERIFY_ARE_EQUAL(0, listen(sock, 1));
+            const auto port = ntohs(addr.sin_port);
+            // TestHostApp cannot enumerate the system TCP table. Check ownership in the desktop loopback suite.
+            VERIFY_IS_TRUE(TerminalConnections::checkLoopbackPort(port) != 0);
+            TestOnUIThread([&]() {
+                const auto sidebar = page->Connections();
+                sidebar.FindName(L"ToolLocal").as<TextBox>().Text(winrt::to_hstring(port));
+                sidebar.FindName(L"ToolHost").as<TextBox>().Text(L"db");
+                sidebar.FindName(L"ToolRemote").as<TextBox>().Text(L"80");
+            });
+            invokeSidebarButton(page, L"ForwardSave");
+            TestOnUIThread([&]() {
+                const auto sidebar = page->Connections();
+                const auto list = sidebar.FindName(L"ForwardList").as<ComboBox>();
+                VERIFY_IS_TRUE(list.Items().Size() == 1);
+                sidebar.FindName(L"ToolHost").as<TextBox>().Text(L"");
+                list.SelectedIndex(0);
+                VERIFY_IS_TRUE(sidebar.FindName(L"ToolHost").as<TextBox>().Text() == L"db");
+            });
+            invokeSidebarButton(page, L"ToolTunnel");
+            TestOnUIThread([&]() {
+                VERIFY_IS_FALSE(page->Connections().FindName(L"ForwardMessage").as<TextBlock>().Text().empty());
+            });
+            invokeSidebarButton(page, L"ForwardRemove");
+            TestOnUIThread([&]() {
+                VERIFY_IS_TRUE(page->Connections().FindName(L"ForwardList").as<ComboBox>().Items().Size() == 0);
+            });
+        }
+        VERIFY_ARE_EQUAL(0, TerminalConnections::checkLoopbackPort(ntohs(addr.sin_port)));
         TestOnUIThread([&]() {
             const auto data = TerminalConnections::load(CascadiaSettings::SettingsDirectory());
             VERIFY_IS_FALSE(data.GetNamedObject(L"credentials").HasKey(id));

@@ -68,8 +68,15 @@ function serve(sftp) {
         files.set(name, Buffer.concat([previous, data]));
         sftp.status(id, status.OK);
     });
+    sftp.on('FSTAT', (id, handle) => {
+        const { name } = handles.get(handle.toString());
+        if (name === '/unknown-size') return sftp.attrs(id, {});
+        const size = files.get(name).length;
+        sftp.attrs(id, { size: name === '/growing' ? size - 1 : size });
+    });
     sftp.on('READ', (id, handle, offset, size) => {
         const { name } = handles.get(handle.toString());
+        if (name === '/truncated' && offset) return sftp.status(id, status.EOF);
         if (name === '/fail-read' && offset) return sftp.status(id, status.FAILURE);
         const file = files.get(name);
         if (offset >= file.length) return sftp.status(id, status.EOF);

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <filesystem>
 #include <map>
 #include "ConnectionSidebar.g.h"
 
@@ -17,7 +18,7 @@ namespace winrt::TerminalApp::implementation
 
         std::function<bool(const hstring&)> Launch;
         std::function<void()> FocusTerminal;
-        std::function<bool(const hstring&, const hstring&, const hstring&, bool)> LaunchTool;
+        std::function<bool(const hstring&, const hstring&, const hstring&, bool, Microsoft::Terminal::TerminalConnection::ConptyConnection&)> LaunchTool;
 
     private:
         struct Row
@@ -41,6 +42,22 @@ namespace winrt::TerminalApp::implementation
         hstring _sshAlias(const hstring& id);
         void _showTools();
         void _runTool(bool sftp);
+        void _refreshForwards();
+        void _changeForward(bool remove);
+        void _renderForwards();
+        struct ForwardEntry
+        {
+            hstring local, host, remote;
+            bool shared;
+        };
+        std::vector<ForwardEntry> _forwardEntries;
+        struct ForwardStateEntry
+        {
+            uint64_t generation{};
+            hstring text;
+        };
+        std::map<std::pair<hstring, hstring>, ForwardStateEntry> _forwardStates;
+        winrt::fire_and_forget _watchForward(Microsoft::Terminal::TerminalConnection::ConptyConnection connection, hstring id, hstring local, hstring target);
         void _changeCredential(bool remove);
         struct FileTask
         {
@@ -52,7 +69,7 @@ namespace winrt::TerminalApp::implementation
         hstring _listedPath;
         bool _transferring{};
         winrt::fire_and_forget _dropFiles(Windows::UI::Xaml::DragEventArgs args);
-        void _queueFile(FileTask::Kind kind);
+        void _queueFile(FileTask::Kind kind, const std::vector<std::filesystem::path>& uploads = {});
         winrt::fire_and_forget _processFiles();
         hstring _toolId;
         hstring _toolAlias;

@@ -78,9 +78,28 @@ namespace SettingsModelUnitTests
             VERIFY_THROWS(vault.use(key, L"alpha", reject), wil::ResultException);
         }
 
+        TEST_METHOD(ForwardRules)
+        {
+            using namespace TerminalConnections;
+            JsonObject root;
+            const ForwardRule shared{ L"8080", L"db", L"80" };
+            const ForwardRule own{ L"8080", L"cache", L"81" };
+            shared.save(root, L"groupForwards", L"dev");
+            own.save(root, L"forwards", L"a");
+            ForwardRule{ L"9000", L"localhost", L"22" }.save(root, L"forwards", L"a");
+            const auto copy = JsonObject::Parse(root.Stringify());
+            const auto rules = forwardRules(copy, L"a", L"dev");
+            VERIFY_IS_TRUE(rules.size() == 2 && rules.at(L"8080").host == L"cache");
+            VERIFY_IS_TRUE(forwardRules(copy, L"b", L"dev").at(L"8080").host == L"db");
+            VERIFY_IS_TRUE(forwardRules(copy, L"b", L"other").empty());
+            section(section(copy, L"forwards"), L"a").Remove(L"8080");
+            VERIFY_IS_TRUE(forwardRules(copy, L"a", L"dev").at(L"8080").inherited);
+        }
+
         TEST_METHOD(SshTools)
         {
             using namespace TerminalConnections;
+            VERIFY_IS_TRUE(sshToolCommand(L"demo", false, L"8080", L"bad..host", L"80").empty());
             VERIFY_IS_TRUE(validPort(L"65535"));
             VERIFY_IS_FALSE(validPort(L"65536"));
             VERIFY_IS_FALSE(validPort(L"0"));

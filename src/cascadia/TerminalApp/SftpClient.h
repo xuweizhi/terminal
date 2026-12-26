@@ -198,6 +198,11 @@ namespace TerminalConnections
             check(_sftp != nullptr, "state");
             Handle file{ libssh2_sftp_open(_sftp, remote.c_str(), LIBSSH2_FXF_READ, 0), libssh2_sftp_close_handle };
             check(!!file, "remote read");
+            // EOF alone cannot distinguish a complete download from a truncated file.
+            // Some servers omit size metadata, so keep streaming in that case.
+            LIBSSH2_SFTP_ATTRIBUTES attrs{};
+            const bool hasSize = libssh2_sftp_fstat(file.get(), &attrs) == 0 && (attrs.flags & LIBSSH2_SFTP_ATTR_SIZE) != 0;
+            auto remaining = attrs.filesize;
             const auto output = CreateFileW(local.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
             check(output != INVALID_HANDLE_VALUE, "local create");
             try
@@ -209,7 +214,14 @@ namespace TerminalConnections
                     check(n >= 0, "download");
                     if (!n)
                     {
+                        check(!hasSize || remaining == 0, "incomplete download");
                         break;
+                    }
+                    if (hasSize)
+                    {
+                        const auto count = static_cast<decltype(remaining)>(n);
+                        check(count <= remaining, "remote file grew");
+                        remaining -= count;
                     }
                     DWORD written{};
                     check(WriteFile(output, buffer, static_cast<DWORD>(n), &written, nullptr) && written == static_cast<DWORD>(n), "local write");

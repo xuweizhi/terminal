@@ -82,11 +82,19 @@
                     <Button x:Name="ToolSftp" Content="右侧打开 SFTP 命令行" />
                     <TextBlock Text="使用 ls、get、put 浏览和传输文件。认证由 OpenSSH 处理。" FontSize="12" TextWrapping="Wrap" />
                     <TextBlock Text="本地端口转发" FontWeight="SemiBold" />
+                    <ComboBox x:Name="ForwardList" HorizontalAlignment="Stretch" PlaceholderText="选择已保存的规则" />
                     <TextBox x:Name="ToolLocal" Header="本机端口 (127.0.0.1)" MaxLength="5" />
                     <TextBox x:Name="ToolHost" Header="目标主机（从 SSH 服务器访问）" MaxLength="253" />
                     <TextBox x:Name="ToolRemote" Header="目标端口" MaxLength="5" />
+                    <CheckBox x:Name="ForwardShared" Content="应用到整个分组" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button x:Name="ForwardSave" Content="保存规则" />
+                        <Button x:Name="ForwardRemove" Content="删除规则" />
+                    </StackPanel>
+                    <TextBlock x:Name="ForwardMessage" TextWrapping="Wrap" />
                     <Button x:Name="ToolTunnel" Content="在新标签启动转发" />
                     <TextBlock Text="关闭转发标签即可停止。" FontSize="12" />
+                    <TextBlock x:Name="ForwardState" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                     <TextBlock x:Name="ToolStatus" TextWrapping="Wrap" />
                     <PasswordBox x:Name="ToolPassword" Header="SFTP 密码（仅用于已绑定的指纹）" MaxLength="2048" PasswordRevealMode="Hidden" />
                     <StackPanel Orientation="Horizontal" Spacing="5">
