@@ -498,6 +498,12 @@ namespace winrt::TerminalApp::implementation
         safe_void_coroutine _ControlNoticeRaisedHandler(const IInspectable sender, const Microsoft::Terminal::Control::NoticeEventArgs eventArgs);
         void _ShowControlNoticeDialog(const winrt::hstring& title, const winrt::hstring& message);
 
+        void _ShowQuickCommands();
+        safe_void_coroutine _PreviewQuickCommands(Microsoft::Terminal::TerminalConnection::ITerminalConnection connection);
+        void _InvalidateQuickCommands();
+        bool _quickCommandsOpen{};
+        uint64_t _quickCommandRevision{};
+
         safe_void_coroutine _LaunchSettings(const Microsoft::Terminal::Settings::Model::SettingsTarget target);
 
         bool _tabDragDropEnabled() const;

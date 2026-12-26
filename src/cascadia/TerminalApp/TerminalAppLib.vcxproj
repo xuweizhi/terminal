@@ -123,6 +123,7 @@
     <ClInclude Include="ConnectionSidebar.h">
       <DependentUpon>ConnectionSidebar.xaml</DependentUpon>
     </ClInclude>
+    <ClInclude Include="QuickCommands.h" />
     <ClInclude Include="TabRowControl.h">
       <DependentUpon>TabRowControl.xaml</DependentUpon>
     </ClInclude>
@@ -227,6 +228,9 @@
     <ClCompile Include="TabManagement.cpp">
       <DependentUpon>TerminalPage.xaml</DependentUpon>
       <SubType>Code</SubType>
+    </ClCompile>
+    <ClCompile Include="QuickCommands.cpp">
+      <DependentUpon>TerminalPage.xaml</DependentUpon>
     </ClCompile>
     <ClCompile Include="ActionPreviewHandlers.cpp">
       <DependentUpon>TerminalPage.xaml</DependentUpon>

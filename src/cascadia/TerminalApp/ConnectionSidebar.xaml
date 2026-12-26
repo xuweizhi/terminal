@@ -60,7 +60,18 @@
                           AutomationProperties.Name="连接列表"
                           SelectionMode="Single" />
                 <StackPanel Grid.Row="2" Spacing="8">
-                    <Button x:Name="ToolOpen" Content="SSH 工具" HorizontalAlignment="Stretch" />
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="ToolOpen" HorizontalAlignment="Stretch" Content="SSH 工具" />
+                        <Button x:Name="QuickCommandsOpen" Grid.Column="1" HorizontalAlignment="Stretch"
+                                Content="快捷命令" ToolTipService.ToolTip="从命令片段填入当前终端，不附加回车" />
+                    </Grid>
+                    <TextBlock x:Name="QuickCommandNotice" Visibility="Collapsed"
+                               AutomationProperties.LiveSetting="Polite" FontSize="12" TextWrapping="Wrap"
+                               Text="目标或片段已变化，未填入。请重新选择快捷命令。" />
                     <TextBlock x:Name="ConnectionMessage" FontSize="12" TextWrapping="Wrap" />
                     <Grid ColumnSpacing="5">
                         <Grid.ColumnDefinitions>

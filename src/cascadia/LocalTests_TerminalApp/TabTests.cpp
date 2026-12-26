@@ -16,6 +16,7 @@
 #include "CppWinrtTailored.h"
 #include "../TerminalSettingsModel/ConnectionStore.h"
 #include "../TerminalApp/ForwardListener.h"
+#include "../TerminalApp/DebugTapConnection.h"
 
 using namespace Microsoft::Console;
 using namespace TerminalApp;
@@ -80,6 +81,7 @@ namespace TerminalAppLocalTests
         TEST_METHOD(ConnectionSidebarSaveAndInherit);
         TEST_METHOD(ConnectionSidebarMenuAndKeyboard);
         TEST_METHOD(ConnectionSidebarDiscoveredHostGroup);
+        TEST_METHOD(QuickCommandIsolation);
 
         TEST_METHOD(CreateSimpleTerminalXamlType);
         TEST_METHOD(CreateTerminalMuxXamlType);
@@ -1193,6 +1195,160 @@ namespace TerminalAppLocalTests
             const auto contents = control.ReadEntireBuffer();
             VERIFY_IS_TRUE(std::wstring_view{ contents }.find(L"中文粘贴") != std::wstring_view::npos);
         });
+    }
+
+    struct QuickCommandPresenter : winrt::implements<QuickCommandPresenter, IDialogPresenter>
+    {
+        winrt::Windows::Foundation::IAsyncOperation<ContentDialogResult> ShowDialog(const ContentDialog& dialog)
+        {
+            return dialog.ShowAsync();
+        }
+    };
+
+    void TabTests::QuickCommandIsolation()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        using namespace winrt::Microsoft::Terminal::TerminalConnection;
+        CascadiaSettings settings{ LR"({
+            "defaultProfile": "{6239a42c-1111-49a3-80bd-e8fdd045185c}",
+            "profiles": [{ "name": "Same", "guid": "{6239a42c-1111-49a3-80bd-e8fdd045185c}", "closeOnExit": "never" }],
+            "actions": [
+                { "name": "Again", "command": { "action": "sendInput", "input": "wrong" } },
+                { "name": "Outer", "commands": [
+                    { "name": "Ignore", "command": "newTab" },
+                    { "name": "Unsafe", "command": { "action": "sendInput", "input": "echo stop\r" } },
+                    { "name": "Deep", "commands": [
+                        { "name": "Again", "command": { "action": "sendInput", "input": "  echo 中文  " } }
+                    ] }
+                ] }
+            ]
+        })", {} };
+        winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage> page;
+        _initializeTerminalPage(page, settings);
+        const auto presenter = winrt::make<QuickCommandPresenter>();
+        EchoConnection first;
+        EchoConnection second;
+        std::wstring received;
+        const auto listener = second.TerminalOutput(winrt::auto_revoke, [&](const winrt::array_view<const char16_t> data) {
+            received.append(winrt_array_to_wstring_view(data));
+        });
+        const auto other = first.TerminalOutput(winrt::auto_revoke, [](const auto&) { VERIFY_FAIL(L"Input reached sibling"); });
+        TestOnUIThread([&] {
+            page->WindowActivated(true);
+            page->_GetActiveControl().Connection(first);
+            ActionEventArgs eventArgs{ SplitPaneArgs{ SplitType::Duplicate } };
+            page->_HandleSplitPane(nullptr, eventArgs);
+            page->UpdateLayout();
+            VERIFY_ARE_EQUAL(2, page->_GetFocusedTabImpl()->GetLeafPaneCount());
+        });
+        TestOnUIThread([&] {
+            page->_GetActiveControl().Connection(second);
+            // The public entry must reject even a connected echo sink.
+            page->_ShowQuickCommands();
+            VERIFY_IS_FALSE(page->_quickCommandsOpen);
+            const auto [wrapped, mirror] = OpenDebugTapConnection(second);
+            for (const auto& proxy : { wrapped, mirror })
+            {
+                page->_GetActiveControl().Connection(proxy);
+                VERIFY_IS_TRUE(proxy.State() == ConnectionState::Connected);
+                page->_ShowQuickCommands();
+                VERIFY_IS_FALSE(page->_quickCommandsOpen);
+            }
+            page->_GetActiveControl().Connection(second);
+            VERIFY_IS_TRUE(received.empty());
+            page->DialogPresenter(presenter);
+        });
+        const auto waitFor = [&](auto predicate) {
+            bool ready = false;
+            for (int i = 0; i < 100 && !ready; ++i)
+            {
+                Sleep(30);
+                TestOnUIThread([&] { ready = predicate(); });
+            }
+            VERIFY_IS_TRUE(ready);
+        };
+        const auto open = [&] {
+            // Inject a controlled sink after the production ConPTY type check.
+            TestOnUIThread([&] { page->_PreviewQuickCommands(second); });
+            waitFor([&] { return page->QuickTree() && page->QuickTree().IsLoaded(); });
+            TestOnUIThread([&] {
+                VERIFY_ARE_EQUAL(2u, page->QuickTree().RootNodes().Size());
+                VERIFY_IS_FALSE(page->QuickInsert().IsEnabled());
+                page->QuickSearch().Text(L"deep");
+                page->QuickTree().UpdateLayout();
+                const auto roots = page->QuickTree().RootNodes();
+                VERIFY_ARE_EQUAL(1u, roots.Size());
+                const auto group = roots.GetAt(0).Children();
+                VERIFY_ARE_EQUAL(1u, group.Size());
+                const auto leaf = group.GetAt(0).Children().GetAt(0);
+                const auto container = page->QuickTree().ContainerFromNode(leaf).try_as<UIElement>();
+                VERIFY_IS_NOT_NULL(container);
+                const auto peer = Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(container);
+                peer.GetPattern(Automation::Peers::PatternInterface::Invoke).as<Automation::Provider::IInvokeProvider>().Invoke();
+            });
+            waitFor([&] { return page->QuickInsert().IsEnabled(); });
+            TestOnUIThread([&] {
+                VERIFY_IS_TRUE(page->QuickPreview().Text() == L"  echo 中文  ");
+                VERIFY_IS_TRUE(page->QuickStatus().Text() == L"Outer / Deep / Again");
+                VERIFY_IS_TRUE(received.empty());
+            });
+        };
+        // Toggling back while the snippet lookup is pending must not revive it.
+        TestOnUIThread([&] {
+            page->_PreviewQuickCommands(second);
+            const auto tab = page->_GetFocusedTabImpl();
+            tab->ToggleBroadcastInput();
+            tab->ToggleBroadcastInput();
+        });
+        waitFor([&] { return !page->_quickCommandsOpen; });
+        open();
+        TestOnUIThread([&] {
+            page->QuickSearch().Text(L"nothing");
+            VERIFY_IS_FALSE(page->QuickInsert().IsEnabled());
+            page->QuickCommandsDialog().Hide();
+        });
+        waitFor([&] { return !page->_quickCommandsOpen; });
+        open();
+        TestOnUIThread([&] { page->_GetFocusedTabImpl()->ToggleBroadcastInput(); });
+        waitFor([&] { return !page->_quickCommandsOpen; });
+        TestOnUIThread([&] { page->_GetFocusedTabImpl()->ToggleBroadcastInput(); });
+        const auto insert = [&](bool cancel = false) {
+            TestOnUIThread([&] {
+                const auto invoke = [](const Button& button) {
+                    const auto peer = Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(button);
+                    peer.GetPattern(Automation::Peers::PatternInterface::Invoke).as<Automation::Provider::IInvokeProvider>().Invoke();
+                };
+                invoke(page->QuickInsert());
+                if (cancel)
+                {
+                    invoke(page->QuickCancel());
+                }
+            });
+            waitFor([&] { return !page->_quickCommandsOpen; });
+        };
+
+        // Cancellation wins over an insertion queued in the same UI turn.
+        open();
+        insert(true);
+        TestOnUIThread([&] { VERIFY_IS_TRUE(received.empty()); });
+
+        // A new connection can report the same Connected state as the old one.
+        // Invoking the stale preview must reach neither side of the tap.
+        open();
+        const auto [wrapped, mirror] = OpenDebugTapConnection(second);
+        TestOnUIThread([&] { page->_GetActiveControl().Connection(mirror); });
+        insert();
+        TestOnUIThread([&] {
+            VERIFY_IS_TRUE(received.empty());
+            page->_GetActiveControl().Connection(second);
+        });
+
+        open();
+        insert();
+        TestOnUIThread([&] { VERIFY_IS_TRUE(received == L"  echo 中文  "); });
     }
 
     void TabTests::TryZoomPane()
