@@ -1043,7 +1043,7 @@ namespace TerminalAppLocalTests
         });
         invokeSidebarButton(page, L"FileList");
         TestOnUIThread([&]() {
-            VERIFY_IS_TRUE(page->Connections().FindName(L"TransferState").as<TextBlock>().Text() == L"请核对主机、端口、用户名和指纹，重新保存密码。");
+            VERIFY_IS_TRUE(page->Connections().FindName(L"TransferState").as<TextBlock>().Text() == L"请核对主机、端口、用户名和指纹，选择密钥或保存密码后读取目录。");
         });
         invokeSidebarButton(page, L"ToolErase");
         WSADATA socketData{};

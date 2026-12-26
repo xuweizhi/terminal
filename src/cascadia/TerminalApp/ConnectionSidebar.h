@@ -5,6 +5,12 @@
 
 #include <filesystem>
 #include <map>
+#include <memory>
+
+namespace TerminalConnections
+{
+    struct KeyConfig;
+}
 #include "ConnectionSidebar.g.h"
 
 namespace winrt::TerminalApp::implementation
@@ -59,10 +65,16 @@ namespace winrt::TerminalApp::implementation
         std::map<std::pair<hstring, hstring>, ForwardStateEntry> _forwardStates;
         winrt::fire_and_forget _watchForward(Microsoft::Terminal::TerminalConnection::ConptyConnection connection, hstring id, hstring local, hstring target);
         void _changeCredential(bool remove);
+        winrt::fire_and_forget _loadKeyConfig();
+        std::shared_ptr<const TerminalConnections::KeyConfig> _activeKey;
+        uint64_t _authRevision{};
+        hstring _listedBinding;
         struct FileTask
         {
             hstring id, alias, key, host, port, user, pin, remote, local;
             enum class Kind { List, Upload, Download } kind;
+            std::shared_ptr<const TerminalConnections::KeyConfig> identity;
+            uint64_t revision;
         };
         std::vector<FileTask> _fileTasks;
         std::vector<std::pair<hstring, bool>> _files;

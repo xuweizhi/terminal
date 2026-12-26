@@ -73,6 +73,11 @@ static void verifyForwardListener()
 int main(int argc, char** argv)
 try
 {
+    std::istringstream options{ "hostname example\r\nuser test\nport 2222\nidentitiesonly yes\nidentityagent none\n"
+                                "identityfile none\nidentityfile ~/test key\nidentityfile relative\nidentityfile //server/share/key\n" };
+    const auto cfg = parseKeyConfig(options, "C:/home");
+    require(cfg.host == "example" && cfg.user == "test" && cfg.port == "2222" && cfg.identitiesOnly && !cfg.agent &&
+            cfg.files.size() == 1 && cfg.files.front() == "C:/home/test key", "SSH key configuration");
     verifyForwardListener();
     require(argc == 3, "expected port and public host fingerprint");
     const std::vector<fs::path> batch{ L"C:\\资料 1.txt", L"C:\\two.txt" };

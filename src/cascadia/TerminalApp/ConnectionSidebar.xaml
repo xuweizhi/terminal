@@ -103,11 +103,12 @@
                     </StackPanel>
                     <TextBlock x:Name="ToolMessage" TextWrapping="Wrap" />
                     <TextBlock Text="SFTP 文件管理" FontWeight="SemiBold" />
+                    <Button x:Name="FileKey" Content="使用 SSH 配置中的密钥" />
                     <TextBox x:Name="FileHost" Header="实际主机（直连）" MaxLength="255" />
                     <TextBox x:Name="FilePort" Header="SSH 端口" MaxLength="5" />
                     <TextBox x:Name="FileUser" Header="用户名" MaxLength="128" />
                     <TextBox x:Name="FilePin" Header="可信主机指纹" PlaceholderText="SHA256:…" MaxLength="50" />
-                    <TextBlock Text="从可信渠道核对指纹，填写上方密码并保存。文件管理直连，不解析跳板机。" FontSize="12" TextWrapping="Wrap" />
+                    <TextBlock Text="核对并填写可信指纹。可选择密钥或保存密码。仅支持直连，密钥选择仅本次有效。" FontSize="12" TextWrapping="Wrap" />
                     <TextBox x:Name="RemotePath" Header="远程目录" Text="/" />
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <Button x:Name="FileList" Content="读取目录" />

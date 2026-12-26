@@ -14,6 +14,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "SftpKeyConfig.h"
+#pragma comment(lib, "user32.lib")
 
 #pragma comment(lib, "libssh2.lib")
 #pragma comment(lib, "ws2_32.lib")
@@ -128,6 +130,71 @@ namespace TerminalConnections
         }
 
         // The caller must verify the peer fingerprint before supplying credentials.
+        bool loginKey(const KeyConfig& config)
+        {
+            check(_session && !_sftp && !config.user.empty(), "state");
+            const auto user = config.user.c_str();
+            std::unique_ptr<LIBSSH2_AGENT, decltype(&libssh2_agent_free)> agent{
+                config.agent ? libssh2_agent_init(_session) : nullptr, libssh2_agent_free
+            };
+            if (agent && !libssh2_agent_connect(agent.get()) && !libssh2_agent_list_identities(agent.get()))
+            {
+                libssh2_agent_publickey* previous{};
+                libssh2_agent_publickey* identity{};
+                while (!libssh2_agent_get_identity(agent.get(), &identity, previous))
+                {
+                    previous = identity;
+                    if (config.identitiesOnly)
+                    {
+                        bool matched = false;
+                        for (const auto& file : config.files)
+                        {
+                            std::ifstream pub{ file + ".pub" };
+                            std::string type, encoded;
+                            DWORD size = static_cast<DWORD>(identity->blob_len);
+                            std::vector<BYTE> blob(size);
+                            if (pub >> type >> encoded &&
+                                CryptStringToBinaryA(encoded.c_str(), 0, CRYPT_STRING_BASE64, blob.data(), &size, nullptr, nullptr) &&
+                                size == identity->blob_len && !memcmp(blob.data(), identity->blob, size))
+                            {
+                                matched = true;
+                                break;
+                            }
+                        }
+                        if (!matched)
+                        {
+                            continue;
+                        }
+                    }
+                    if (!libssh2_agent_userauth(agent.get(), user, identity))
+                    {
+                        break;
+                    }
+                }
+            }
+            if (!libssh2_userauth_authenticated(_session))
+            {
+                for (const auto& file : config.files)
+                {
+                    const auto pub = file + ".pub";
+                    if (std::filesystem::is_regular_file(file) &&
+                        !libssh2_userauth_publickey_fromfile_ex(_session, user, static_cast<unsigned>(config.user.size()),
+                                                               std::filesystem::is_regular_file(pub) ? pub.c_str() : nullptr,
+                                                               file.c_str(), nullptr))
+                    {
+                        break;
+                    }
+                }
+            }
+            if (!libssh2_userauth_authenticated(_session))
+            {
+                return false;
+            }
+            _sftp = libssh2_sftp_init(_session);
+            check(_sftp != nullptr, "subsystem");
+            return true;
+        }
+
         void login(std::string_view user, std::string_view secret)
         {
             check(_session && !_sftp && !user.empty() && !secret.empty(), "credentials");

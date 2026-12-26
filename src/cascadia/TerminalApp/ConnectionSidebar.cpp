@@ -280,15 +280,59 @@ namespace winrt::TerminalApp::implementation
         }
     }
 
+    winrt::fire_and_forget ConnectionSidebar::_loadKeyConfig()
+    try
+    {
+        const auto lifetime = get_strong();
+        const auto dispatcher = Dispatcher();
+        const auto alias = _toolAlias;
+        const auto revision = ++_authRevision;
+        _activeKey.reset();
+        _listedPath.clear();
+        _files.clear();
+        RemoteFiles().Items().Clear();
+        ToolPassword().Password(L"");
+        TransferState().Text(L"正在读取 SSH 配置…");
+        co_await resume_background();
+        std::shared_ptr<const KeyConfig> config;
+        try
+        {
+            config = std::make_shared<KeyConfig>(keyConfig(alias));
+        }
+        CATCH_LOG();
+        co_await wil::resume_foreground(dispatcher);
+        if (revision != _authRevision)
+        {
+            co_return;
+        }
+        if (!config || config->host.empty() || config->port.empty() || config->user.empty())
+        {
+            TransferState().Text(L"无法读取 SSH 配置，请检查别名。");
+            co_return;
+        }
+        _activeKey = config;
+        FileHost().Text(to_hstring(config->host));
+        FilePort().Text(to_hstring(config->port));
+        FileUser().Text(to_hstring(config->user));
+        FilePin().Text(L"");
+        ToolStatus().Text(L"当前使用密钥，优先 ssh-agent");
+        TransferState().Text(L"请填写可信主机指纹，再读取目录。");
+    }
+    CATCH_LOG()
+
     void ConnectionSidebar::_queueFile(FileTask::Kind kind, const std::vector<std::filesystem::path>& uploads)
     {
         const auto endpoint = section(load(directory()), L"sftp").GetNamedObject(_toolId, JsonObject{});
         FileTask task{ _toolId, _toolAlias, _credentialId, FileHost().Text(), FilePort().Text(), FileUser().Text(),
-                       FilePin().Text(), RemotePath().Text(), LocalPath().Text(), kind };
+                       FilePin().Text(), RemotePath().Text(), LocalPath().Text(), kind, _activeKey, _authRevision };
         const auto target = binding(task.alias, task.host, task.port, task.user, task.pin);
-        if (task.key.empty() || target.empty() || target != endpoint.GetNamedString(L"binding", L"") || _sshAlias(task.id) != task.alias)
+        const bool matchesIdentity = task.identity ?
+            task.identity->host == til::u16u8(task.host) && task.identity->port == til::u16u8(task.port) && task.identity->user == til::u16u8(task.user) :
+            !task.key.empty() && target == endpoint.GetNamedString(L"binding", L"");
+        if (!matchesIdentity || target.empty() || _sshAlias(task.id) != task.alias ||
+            (kind != FileTask::Kind::List && target != _listedBinding))
         {
-            TransferState().Text(L"请核对主机、端口、用户名和指纹，重新保存密码。");
+            TransferState().Text(L"请核对主机、端口、用户名和指纹，选择密钥或保存密码后读取目录。");
             return;
         }
         if (_fileTasks.size() >= MaxWaitingTransfers || task.remote.empty() || task.remote.front() != L'/')
@@ -367,8 +411,19 @@ namespace winrt::TerminalApp::implementation
                     else
                     {
                         const auto user = til::u16u8(task.user);
-                        profileVault(task.id).use(guid{ task.key }, binding(task.alias, task.host, task.port, task.user, task.pin),
+                        if (task.identity)
+                        {
+                            if (!client.loginKey(*task.identity))
+                            {
+                                status = L"密钥认证失败，请将加密私钥加载到 ssh-agent 或检查 IdentityFile。";
+                                throw std::runtime_error("key authentication");
+                            }
+                        }
+                        else
+                        {
+                            profileVault(task.id).use(guid{ task.key }, binding(task.alias, task.host, task.port, task.user, task.pin),
                                                   [&](std::string_view secret) { client.login(user, secret); });
+                        }
                         const auto path = til::u16u8(task.remote);
                         switch (task.kind)
                         {
@@ -387,15 +442,18 @@ namespace winrt::TerminalApp::implementation
                 }
                 catch (...)
                 {
-                    status = L"失败，请检查连接、认证、路径或同名文件";
+                    if (status == L"完成")
+                    {
+                        status = L"失败，请检查连接、认证、路径或同名文件";
+                    }
                 }
                 co_await wil::resume_foreground(dispatcher);
-                if (task.kind == FileTask::Kind::List && task.id == _toolId && task.remote == RemotePath().Text())
+                if (task.kind == FileTask::Kind::List && task.id == _toolId && task.revision == _authRevision && task.remote == RemotePath().Text())
                 {
                     RemoteFiles().Items().Clear();
                     _files.clear();
                     _listedPath.clear();
-                    if (success && task.key == _credentialId)
+                    if (success && task.pin == FilePin().Text() && task.host == FileHost().Text() && task.port == FilePort().Text() && task.user == FileUser().Text())
                     {
                         for (const auto& entry : entries)
                         {
@@ -408,6 +466,7 @@ namespace winrt::TerminalApp::implementation
                             RemoteFiles().Items().Append(box_value((entry.folder ? L"▸ " : L"   ") + name));
                         }
                         _listedPath = task.remote;
+                        _listedBinding = binding(task.alias, task.host, task.port, task.user, task.pin);
                     }
                 }
                 const auto log = TransferLog().Items();
@@ -436,10 +495,10 @@ namespace winrt::TerminalApp::implementation
         try
         {
             const auto id = _toolId;
-            const auto key = _credentialId;
+            const auto revision = _authRevision;
             const auto path = _listedPath;
             const auto files = co_await args.DataView().GetStorageItemsAsync();
-            if (id != _toolId || key != _credentialId || path.empty() || path != _listedPath ||
+            if (id != _toolId || revision != _authRevision || path.empty() || path != _listedPath ||
                 path != RemotePath().Text() || ToolPanel().Visibility() != Visibility::Visible)
             {
                 TransferState().Text(L"请先读取要上传到的目录。");
@@ -478,6 +537,8 @@ namespace winrt::TerminalApp::implementation
             ConnectionMessage().Text(L"请选择使用标准 SSH 别名的连接。");
             return;
         }
+        ++_authRevision;
+        _activeKey.reset();
         _credentialId = section(load(directory()), L"credentials").GetNamedString(_toolId, L"");
         const auto endpoint = section(load(directory()), L"sftp").GetNamedObject(_toolId, JsonObject{});
         FileHost().Text(endpoint.GetNamedString(L"host", _toolAlias));
@@ -719,6 +780,8 @@ namespace winrt::TerminalApp::implementation
         _listedPath.clear();
         _files.clear();
         RemoteFiles().Items().Clear();
+        ++_authRevision;
+        _activeKey.reset();
         _credentialId = next;
         ToolErase().IsEnabled(!next.empty());
         ToolStatus().Text(remove ? L"未保存凭证" : L"已保存凭证，重新保存将替换");
@@ -893,6 +956,7 @@ namespace winrt::TerminalApp::implementation
             }
         }));
         ToolTunnel().Click(bind([](ConnectionSidebar& self) { self._runTool(false); }));
+        FileKey().Click(bind([](ConnectionSidebar& self) { self._loadKeyConfig(); }));
         ToolSave().Click(bind([](ConnectionSidebar& self) { self._changeCredential(false); }));
         ToolErase().Click(bind([](ConnectionSidebar& self) {
             self.ToolPassword().Password(L"");
