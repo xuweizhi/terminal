@@ -182,6 +182,43 @@
                           ItemContainerStyle="{StaticResource ConnectionCard}"
                           ScrollViewer.HorizontalScrollMode="Disabled"
                           SelectionMode="Single">
+                    <ListView.GroupStyle>
+                        <GroupStyle HidesIfEmpty="False">
+                            <GroupStyle.HeaderContainerStyle>
+                                <Style TargetType="ListViewHeaderItem">
+                                    <Setter Property="IsTabStop" Value="False" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                    <Setter Property="Margin" Value="0,0,0,4" />
+                                    <Setter Property="Background" Value="{ThemeResource M4SidebarBackground}" />
+                                </Style>
+                            </GroupStyle.HeaderContainerStyle>
+                            <GroupStyle.HeaderTemplate>
+                                <DataTemplate x:DataType="local:ConnectionGroup">
+                                    <Button x:Name="GroupToggle" MinHeight="28" Padding="8,3"
+                                            HorizontalContentAlignment="Stretch"
+                                            AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}"
+                                            Click="GroupToggleClick" IsEnabled="{x:Bind CanToggle}"
+                                            Style="{StaticResource SidebarAction}"
+                                            ToolTipService.ToolTip="{x:Bind Label}">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon FontSize="12" Glyph="{x:Bind Glyph, Mode=OneWay}" Visibility="{x:Bind CanToggle}" />
+                                            <TextBlock Grid.Column="1" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource M4SidebarForeground}"
+                                                       Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="2" FontSize="12"
+                                                       Foreground="{ThemeResource M4SidebarMutedForeground}" Text="{x:Bind Count}" />
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </GroupStyle.HeaderTemplate>
+                        </GroupStyle>
+                    </ListView.GroupStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:ConnectionItem">
                             <Grid MinHeight="36" AutomationProperties.Name="{x:Bind ToString()}" ToolTipService.ToolTip="{x:Bind Label}">

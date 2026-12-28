@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 #include "pch.h"
+#include <winrt/Windows.UI.Xaml.Automation.h>
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
 #include <winrt/Windows.UI.Xaml.Automation.Provider.h>
 
@@ -77,6 +78,7 @@ namespace TerminalAppLocalTests
         TEST_METHOD(TryInitializePage);
         TEST_METHOD(ConnectionSidebarSearchAndLaunch);
         TEST_METHOD(ConnectionSidebarSavedMetadata);
+        TEST_METHOD(ConnectionSidebarGroupCollapse);
         TEST_METHOD(ConnectionSidebarEditor);
         TEST_METHOD(ConnectionSidebarSaveAndInherit);
         TEST_METHOD(ConnectionSidebarMenuAndKeyboard);
@@ -895,7 +897,10 @@ namespace TerminalAppLocalTests
         });
         invokeSidebarButton(page, L"ConnectionRecent");
         TestOnUIThread([&]() {
-            page->Connections().FindName(L"ConnectionSearch").as<TextBox>().Text(L"StGbx");
+            const auto search = page->Connections().FindName(L"ConnectionSearch").as<TextBox>();
+            search.Text(L"未分组");
+            VERIFY_ARE_EQUAL(3u, page->Connections().FindName(L"ConnectionList").as<ListView>().Items().Size());
+            search.Text(L"StGbx");
         });
         TestOnUIThread([&]() {
             VERIFY_ARE_EQUAL(1u, page->Connections().FindName(L"ConnectionList").as<ListView>().Items().Size());
@@ -916,6 +921,92 @@ namespace TerminalAppLocalTests
             VERIFY_IS_FALSE(data.GetNamedObject(L"favorites").HasKey(id));
             VERIFY_IS_FALSE(data.GetNamedObject(L"recent").HasKey(id));
             VERIFY_ARE_EQUAL(0u, page->Connections().FindName(L"ConnectionList").as<ListView>().Items().Size());
+        });
+    }
+
+    void TabTests::ConnectionSidebarGroupCollapse()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        const auto restore = testConnectionData(R"({
+            "items": {
+                "{6239a42c-1111-49a3-80bd-e8fdd045185c}": { "name": "profile0", "group": "QA" },
+                "{6239a42c-2222-49a3-80bd-e8fdd045185c}": { "name": "profile1", "group": "Dev" },
+                "{6239a42c-3333-49a3-80bd-e8fdd045185c}": { "name": "profile2", "group": "QA", "ssh": "stage-box" },
+                "{6239a42c-4444-49a3-80bd-e8fdd045185c}": { "name": "profile3", "group": "Dev" }
+            }
+        })");
+        const auto page = _commonSetup();
+        const auto toggle = [&](const wchar_t* group) {
+            TestOnUIThread([&]() {
+                const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
+                list.UpdateLayout();
+                // The header must remain reachable even when every group is empty.
+                for (const auto& child : list.ItemsPanelRoot().Children())
+                {
+                    if (const auto header = child.try_as<ListViewHeaderItem>())
+                    {
+                        const auto button = header.ContentTemplateRoot().as<Button>();
+                        if (std::wstring_view{ Automation::AutomationProperties::GetName(button) }.find(group) != std::wstring_view::npos)
+                        {
+                            Automation::Peers::ButtonAutomationPeer peer{ button };
+                            peer.GetPattern(Automation::Peers::PatternInterface::Invoke).as<Automation::Provider::IInvokeProvider>().Invoke();
+                            return;
+                        }
+                    }
+                }
+                VERIFY_FAIL(L"Missing group header button");
+            });
+        };
+
+        TestOnUIThread([&]() {
+            const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
+            VERIFY_ARE_EQUAL(4u, list.Items().Size());
+            for (const auto& item : list.Items())
+            {
+                VERIFY_IS_NOT_NULL(item.try_as<ConnectionItem>());
+            }
+            VERIFY_IS_TRUE(list.Items().GetAt(1).as<ConnectionItem>().Label() == L"profile2");
+            list.SelectedItem(list.Items().GetAt(3));
+        });
+        toggle(L"QA");
+        TestOnUIThread([&]() {
+            const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
+            VERIFY_ARE_EQUAL(2u, list.Items().Size());
+            VERIFY_IS_TRUE(list.SelectedItem().as<ConnectionItem>().Label() == L"profile3");
+            const auto search = page->Connections().FindName(L"ConnectionSearch").as<TextBox>();
+            search.Text(L"stage-box");
+            VERIFY_ARE_EQUAL(1u, list.Items().Size());
+            VERIFY_IS_TRUE(list.SelectedItem().as<ConnectionItem>().Label() == L"profile2");
+            search.Text(L"QA");
+            VERIFY_ARE_EQUAL(2u, list.Items().Size());
+            search.Text(L"");
+            VERIFY_ARE_EQUAL(2u, list.Items().Size());
+            VERIFY_IS_TRUE(list.Items().GetAt(0).as<ConnectionItem>().Label() == L"profile1");
+        });
+        toggle(L"Dev");
+        invokeSidebarButton(page, L"ConnectionLaunch");
+        TestOnUIThread([&]() {
+            const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
+            VERIFY_ARE_EQUAL(0u, list.Items().Size());
+            VERIFY_IS_NULL(list.SelectedItem());
+            VERIFY_ARE_EQUAL(1u, page->_tabs.Size());
+            const auto search = page->Connections().FindName(L"ConnectionSearch").as<TextBox>();
+            search.Text(L"profile");
+            VERIFY_ARE_EQUAL(4u, list.Items().Size());
+            search.Text(L"");
+            VERIFY_ARE_EQUAL(0u, list.Items().Size());
+        });
+        toggle(L"QA");
+        invokeSidebarButton(page, L"ConnectionsToggle");
+        invokeSidebarButton(page, L"ConnectionsToggle");
+        TestOnUIThread([&]() {
+            const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
+            VERIFY_ARE_EQUAL(2u, list.Items().Size());
+            VERIFY_IS_TRUE(list.SelectedItem().as<ConnectionItem>().Label() == L"profile0");
+            VERIFY_ARE_EQUAL(1u, page->_tabs.Size());
         });
     }
 

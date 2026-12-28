@@ -13,6 +13,17 @@ namespace TerminalApp
         Boolean IsFavorite { get; };
     }
 
+    [bindable, default_interface]
+    runtimeclass ConnectionGroup : Windows.UI.Xaml.Data.INotifyPropertyChanged
+    {
+        String Label { get; };
+        String Count { get; };
+        String Glyph { get; };
+        String AccessibleName { get; };
+        Boolean CanToggle { get; };
+        Windows.Foundation.Collections.IObservableVector<ConnectionItem> Items { get; };
+    }
+
     [default_interface] runtimeclass ConnectionSidebar : Windows.UI.Xaml.Controls.UserControl
     {
         ConnectionSidebar();
