@@ -8,6 +8,7 @@
 #include "ForwardListener.h"
 #include "../TerminalSettingsModel/CredentialVault.h"
 #include "ConnectionSidebar.h"
+#include "ConnectionItem.g.cpp"
 #include "ConnectionSidebar.g.cpp"
 #include "AppLogic.h"
 #include "../TerminalSettingsModel/ConnectionStore.h"
@@ -27,6 +28,23 @@ namespace winrt::TerminalApp::implementation
             return CascadiaSettings::SettingsDirectory();
         }
 
+        hstring sshAliasFromCommand(const hstring& command)
+        {
+            const std::wstring_view line{ command };
+            const auto split = line.rfind(L"\" ");
+            if (split == line.npos || !line.starts_with(L"\"") || line.find(L'"', 1) != split)
+            {
+                return {};
+            }
+            const auto alias = line.substr(split + 2);
+            if (!validAlias(alias) || alias.find(L':') != alias.npos ||
+                !til::equals_insensitive_ascii(std::filesystem::path{ line.substr(1, split - 1) }.filename().native(), L"ssh.exe"))
+            {
+                return {};
+            }
+            return hstring{ alias };
+        }
+
         void reloadSettings()
         {
             if (auto logic = AppLogic::Current())
@@ -42,11 +60,9 @@ namespace winrt::TerminalApp::implementation
         _refreshConnections();
         if (!_selectAfterReload.empty())
         {
-            const auto it = std::find(_connectionIds.begin(), _connectionIds.end(), _selectAfterReload);
-            ConnectionList().SelectedIndex(it == _connectionIds.end() ? -1 : static_cast<int32_t>(it - _connectionIds.begin()));
-            if (it != _connectionIds.end())
+            if (const auto selected = ConnectionList().SelectedItem())
             {
-                ConnectionList().ScrollIntoView(ConnectionList().SelectedItem());
+                ConnectionList().ScrollIntoView(selected);
             }
             else
             {
@@ -64,14 +80,15 @@ namespace winrt::TerminalApp::implementation
 
     hstring ConnectionSidebar::_selectedConnection()
     {
-        const auto index = static_cast<size_t>(ConnectionList().SelectedIndex());
-        return index < _connectionIds.size() ? _connectionIds[index] : hstring{};
+        const auto item = ConnectionList().SelectedItem().try_as<TerminalApp::ConnectionItem>();
+        return item ? item.Id() : hstring{};
     }
 
     hstring ConnectionSidebar::_selectedGroup()
     {
         const auto filter = ConnectionGroupFilter();
-        return filter.SelectedIndex() > 0 ? unbox_value<hstring>(filter.SelectedItem()) : hstring{};
+        const auto selected = filter.SelectedItem();
+        return selected && selected != filter.Items().GetAt(0) ? unbox_value<hstring>(selected) : hstring{};
     }
 
     // Keep disk access out of the search handler. Cache only display data,
@@ -96,47 +113,70 @@ namespace winrt::TerminalApp::implementation
             const auto id = to_hstring(profile.Guid());
             auto label = profile.Name();
             hstring group;
+            hstring alias;
+            auto searchText = label;
+            const auto discovered = profile.Source() == L"Windows.Terminal.SSH";
             if (items.HasKey(id))
             {
                 const auto metadata = items.GetNamedObject(id);
                 group = metadata.GetNamedString(L"group", L"");
-                const auto alias = metadata.GetNamedString(L"ssh", L"");
-                if (!alias.empty() && alias != label)
+                alias = metadata.GetNamedString(L"ssh", L"");
+                // The generator prefixes names for use in the profile menu.
+                // The sidebar has a separate line for the group.
+                const auto name = metadata.GetNamedString(L"name", L"");
+                if (!name.empty() && label == group + L" / " + name)
                 {
-                    label = label + L"  ·  " + alias;
+                    label = name;
                 }
             }
-            else if (profile.Source() == L"Windows.Terminal.SSH")
+            else if (discovered)
             {
                 group = sshGroups.GetNamedString(id, L"");
+                alias = sshAliasFromCommand(profile.Commandline());
                 if (!group.empty())
                 {
-                    label = group + L" / " + label;
+                    searchText = group + L" / " + label;
                 }
+            }
+            if (!alias.empty() && !matches(label, alias))
+            {
+                searchText = searchText + L"  ·  " + alias;
             }
             if (!group.empty())
             {
                 groups.insert(group);
                 _profileGroups.emplace(id, group);
             }
-            _rows.push_back({ id, label, group, stars.GetNamedBoolean(id, false), recent.GetNamedNumber(id, 0) });
+            const auto ssh = discovered || !alias.empty();
+            hstring detail = ssh ? L"SSH" : items.HasKey(id) ? L"本地项目" : L"本地配置";
+            if (!alias.empty())
+            {
+                detail = detail + L" · " + alias;
+            }
+            if (!group.empty())
+            {
+                detail = group + L" · " + detail;
+            }
+            _rows.push_back({ winrt::make<ConnectionItem>(id, label, detail, ssh, stars.GetNamedBoolean(id, false)),
+                              group, searchText, recent.GetNamedNumber(id, 0) });
         }
 
         const auto selected = _selectedGroup();
         const auto filter = ConnectionGroupFilter();
         _updatingGroups = true;
         filter.Items().Clear();
-        filter.Items().Append(box_value(L"全部分组"));
-        int32_t index = 0;
+        auto selection = box_value(L"全部分组");
+        filter.Items().Append(selection);
         for (const auto& group : groups)
         {
+            const auto option = box_value(group);
             if (group == selected)
             {
-                index = static_cast<int32_t>(filter.Items().Size());
+                selection = option;
             }
-            filter.Items().Append(box_value(group));
+            filter.Items().Append(option);
         }
-        filter.SelectedIndex(index);
+        filter.SelectedItem(selection);
         filter.Visibility(groups.empty() ? Visibility::Collapsed : Visibility::Visible);
         _updatingGroups = false;
 
@@ -145,7 +185,7 @@ namespace winrt::TerminalApp::implementation
             {
                 return a.last > b.last;
             }
-            return a.favorite != b.favorite ? a.favorite : a.label < b.label;
+            return a.item.IsFavorite() != b.item.IsFavorite() ? a.item.IsFavorite() : a.searchText < b.searchText;
         });
         _filterConnections();
     }
@@ -154,39 +194,45 @@ namespace winrt::TerminalApp::implementation
         _updatingGroups = false;
         _profileGroups.clear();
         _rows.clear();
-        _connectionIds.clear();
-        ConnectionList().Items().Clear();
+        ConnectionList().ItemsSource(nullptr);
         ConnectionCount().Text(L"");
         ConnectionMessage().Text(L"无法读取 connections.json，请检查文件格式。");
     }
 
     void ConnectionSidebar::_filterConnections()
     {
-        const auto selected = _selectedConnection();
+        const auto selected = _selectAfterReload.empty() ? _selectedConnection() : _selectAfterReload;
         const auto group = _selectedGroup();
         const auto query = ConnectionSearch().Text();
         _pendingRemoval.clear();
-        _connectionIds.clear();
         const auto list = ConnectionList();
-        list.Items().Clear();
-        int32_t selection = 0;
+        std::vector<TerminalApp::ConnectionItem> visible;
+        visible.reserve(_rows.size());
+        TerminalApp::ConnectionItem selection{ nullptr };
         for (const auto& row : _rows)
         {
             if ((_recentOnly && !row.last) || (!group.empty() && group != row.group) ||
-                (!matches(row.label, query) && !matches(row.group, query)))
+                (!matches(row.searchText, query) && !matches(row.group, query)))
             {
                 continue;
             }
-            if (row.id == selected)
+            if (row.item.Id() == selected)
             {
-                selection = static_cast<int32_t>(_connectionIds.size());
+                selection = row.item;
             }
-            _connectionIds.push_back(row.id);
-            list.Items().Append(box_value(row.favorite ? L"★ " + row.label : row.label));
+            visible.push_back(row.item);
         }
-        list.SelectedIndex(_connectionIds.empty() ? -1 : selection);
+        // After saving, never fall back to a different connection if the saved
+        // profile failed to load. In a regular search select the first match.
+        if (!selection && !visible.empty() && _selectAfterReload.empty())
+        {
+            selection = visible.front();
+        }
+        // The observable projection also exposes IVector<IInspectable> to XAML.
+        list.ItemsSource(single_threaded_observable_vector<TerminalApp::ConnectionItem>(std::move(visible)));
+        list.SelectedItem(selection);
         ConnectionCount().Text(to_hstring(list.Items().Size()) + L" 个连接");
-        ConnectionMessage().Text(_connectionIds.empty() ? L"没有匹配的连接" : L"双击或按 Enter 新开标签");
+        ConnectionMessage().Text(list.Items().Size() ? L"双击或按 Enter 新开标签" : L"没有匹配的连接");
     }
 
     void ConnectionSidebar::_openConnection() try
@@ -230,25 +276,13 @@ namespace winrt::TerminalApp::implementation
         {
             return {};
         }
-        const auto command = profile.Commandline();
-        const std::wstring_view line{ command };
-        const auto split = line.rfind(L"\" ");
-        if (split == line.npos || !line.starts_with(L"\"") || line.find(L'"', 1) != split)
-        {
-            return {};
-        }
-        const auto alias = line.substr(split + 2);
-        if (!validAlias(alias) || alias.find(L':') != alias.npos ||
-            !til::equals_insensitive_ascii(std::filesystem::path{ line.substr(1, split - 1) }.filename().native(), L"ssh.exe"))
-        {
-            return {};
-        }
-        if (profile.Source() == source &&
+        const auto alias = sshAliasFromCommand(profile.Commandline());
+        if (!alias.empty() && profile.Source() == source &&
             section(load(directory()), L"items").GetNamedObject(id).GetNamedString(L"ssh", L"") != alias)
         {
             return {};
         }
-        return hstring{ alias };
+        return alias;
     }
 
     namespace
@@ -801,6 +835,41 @@ namespace winrt::TerminalApp::implementation
         }
     }
 
+    void ConnectionSidebar::RowActionClick(const Windows::Foundation::IInspectable& sender, const Windows::UI::Xaml::RoutedEventArgs&) try
+    {
+        const auto button = sender.as<Windows::UI::Xaml::Controls::Button>();
+        const auto item = button.DataContext().try_as<TerminalApp::ConnectionItem>();
+        const auto list = ConnectionList();
+        if (!item)
+        {
+            return;
+        }
+
+        list.SelectedItem(item);
+        if (list.SelectedItem() != item)
+        {
+            return;
+        }
+
+        const auto action = unbox_value<hstring>(button.Tag());
+        if (action == L"open")
+        {
+            _openConnection();
+        }
+        else if (action == L"edit")
+        {
+            _editConnection(false, false);
+        }
+        else if (action == L"remove")
+        {
+            _removeConnection();
+        }
+    }
+    catch (...)
+    {
+        ConnectionMessage().Text(L"读写失败，请检查连接文件或重试。");
+    }
+
     ConnectionSidebar::ConnectionSidebar()
     {
         InitializeComponent();
@@ -858,6 +927,8 @@ namespace winrt::TerminalApp::implementation
             }
         }));
         ConnectionList().SelectionChanged(bind([](ConnectionSidebar& self) {
+            const auto item = self.ConnectionList().SelectedItem().try_as<TerminalApp::ConnectionItem>();
+            self.FavoriteIcon().Glyph(item && item.IsFavorite() ? L"\uE735" : L"\uE734");
             if (!self._pendingRemoval.empty())
             {
                 self._pendingRemoval.clear();
@@ -880,7 +951,8 @@ namespace winrt::TerminalApp::implementation
             }
         };
         ConnectionSearch().KeyDown(enter);
-        ConnectionList().KeyDown(enter);
+        // ListViewItem handles Enter before it bubbles up to the list.
+        ConnectionList().PreviewKeyDown(enter);
         ConnectionList().DoubleTapped([weak = get_weak()](auto&&, const Windows::UI::Xaml::Input::DoubleTappedRoutedEventArgs& e) {
             if (const auto self = weak.get())
             {
@@ -889,10 +961,21 @@ namespace winrt::TerminalApp::implementation
                 auto target = e.OriginalSource().try_as<Windows::UI::Xaml::DependencyObject>();
                 while (target && target != list)
                 {
-                    if (const auto item = target.try_as<Windows::UI::Xaml::Controls::ListViewItem>())
+                    if (target.try_as<Windows::UI::Xaml::Controls::Button>())
                     {
-                        list.SelectedIndex(list.IndexFromContainer(item));
-                        self->_openConnection();
+                        e.Handled(true);
+                        break;
+                    }
+                    if (const auto container = target.try_as<Windows::UI::Xaml::Controls::ListViewItem>())
+                    {
+                        if (const auto item = container.Content().try_as<TerminalApp::ConnectionItem>())
+                        {
+                            list.SelectedItem(item);
+                            if (list.SelectedItem() == item)
+                            {
+                                self->_openConnection();
+                            }
+                        }
                         e.Handled(true);
                         break;
                     }
@@ -1033,7 +1116,7 @@ namespace winrt::TerminalApp::implementation
             }
         });
         _pendingRemoval.clear();
-        std::erase_if(_rows, [&](const Row& row) { return row.id == id; });
+        std::erase_if(_rows, [&](const Row& row) { return row.item.Id() == id; });
         _filterConnections();
         reloadSettings();
     }
@@ -1212,8 +1295,7 @@ namespace winrt::TerminalApp::implementation
             // Don't let Enter launch an unrelated result during the throttled reload.
             _selectAfterReload = _editingConnection;
             _rows.clear();
-            _connectionIds.clear();
-            ConnectionList().Items().Clear();
+            ConnectionList().ItemsSource(nullptr);
             ConnectionCount().Text(L"");
             ConnectionMessage().Text(L"正在更新连接…");
         }

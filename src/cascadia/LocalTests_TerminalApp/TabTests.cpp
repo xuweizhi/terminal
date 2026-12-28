@@ -803,6 +803,13 @@ namespace TerminalAppLocalTests
             const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
             VERIFY_ARE_EQUAL(1u, list.Items().Size());
             VERIFY_ARE_EQUAL(0, list.SelectedIndex());
+            const auto item = list.SelectedItem().as<ConnectionItem>();
+            VERIFY_IS_NOT_NULL(item);
+            VERIFY_IS_TRUE(item.Label() == L"profile2");
+            VERIFY_IS_FALSE(item.IsSsh());
+            VERIFY_IS_FALSE(item.IsFavorite());
+            VERIFY_IS_FALSE(item.Detail().empty());
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ConnectionCount").as<TextBlock>().Text() == L"1 个连接");
         });
         invokeSidebarButton(page, L"ConnectionLaunch");
         invokeSidebarButton(page, L"ConnectionLaunch");
@@ -853,14 +860,31 @@ namespace TerminalAppLocalTests
         auto page = _commonSetup();
         TestOnUIThread([&]() {
             const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
-            VERIFY_IS_TRUE(std::wstring_view{ winrt::unbox_value<winrt::hstring>(list.SelectedItem()) }.starts_with(L"★ "));
+            const auto item = list.SelectedItem().as<ConnectionItem>();
+            VERIFY_IS_NOT_NULL(item);
+            VERIFY_IS_TRUE(item.IsFavorite());
+            VERIFY_IS_TRUE(item.IsSsh());
+            VERIFY_IS_TRUE(item.Id() == id);
+            VERIFY_IS_TRUE(item.Label() == L"profile2");
+            VERIFY_IS_TRUE(item.Detail() == L"QA · SSH · stage-box");
             const auto group = page->Connections().FindName(L"ConnectionGroupFilter").as<ComboBox>();
             VERIFY_ARE_EQUAL(2u, group.Items().Size());
             group.SelectedIndex(1);
             VERIFY_ARE_EQUAL(1u, list.Items().Size());
             group.SelectedIndex(0);
+            VERIFY_IS_NOT_NULL(list.SelectedItem());
+            VERIFY_IS_TRUE(list.SelectedItem().as<ConnectionItem>().Id() == id);
         });
         invokeSidebarButton(page, L"ConnectionStar");
+        TestOnUIThread([&]() {
+            // Removing the star moves this entry to a different row.
+            const auto list = page->Connections().FindName(L"ConnectionList").as<ListView>();
+            VERIFY_IS_TRUE(list.SelectedIndex() > 0);
+            const auto item = list.SelectedItem().as<ConnectionItem>();
+            VERIFY_IS_NOT_NULL(item);
+            VERIFY_IS_TRUE(item.Id() == id);
+            VERIFY_IS_FALSE(item.IsFavorite());
+        });
         invokeSidebarButton(page, L"ConnectionRecent");
         TestOnUIThread([&]() {
             VERIFY_ARE_EQUAL(2u, page->Connections().FindName(L"ConnectionList").as<ListView>().Items().Size());
@@ -1001,7 +1025,7 @@ namespace TerminalAppLocalTests
             "defaultProfile": "{6239a42c-1111-49a3-80bd-e8fdd045185c}",
             "profiles": [
                 { "name": "Default", "guid": "{6239a42c-1111-49a3-80bd-e8fdd045185c}", "closeOnExit": "never" },
-                { "name": "SSH - qa-host", "guid": "{6239a42c-2222-49a3-80bd-e8fdd045185c}" }
+                { "name": "Renamed host", "guid": "{6239a42c-2222-49a3-80bd-e8fdd045185c}" }
             ]
         })", {} };
         settings.ActiveProfiles().GetAt(1).Source(L"Windows.Terminal.SSH");
@@ -1010,6 +1034,12 @@ namespace TerminalAppLocalTests
         _initializeTerminalPage(page, settings);
         TestOnUIThread([&]() {
             page->Connections().FindName(L"ConnectionSearch").as<TextBox>().Text(L"qa-host");
+            const auto item = page->Connections().FindName(L"ConnectionList").as<ListView>().SelectedItem().as<ConnectionItem>();
+            VERIFY_IS_NOT_NULL(item);
+            VERIFY_IS_TRUE(item.IsSsh());
+            VERIFY_IS_TRUE(item.Id() == id);
+            VERIFY_IS_TRUE(item.Label() == L"Renamed host");
+            VERIFY_IS_TRUE(item.Detail() == L"SSH · qa-host");
         });
         invokeSidebarButton(page, L"ToolOpen");
         TestOnUIThread([&]() {
