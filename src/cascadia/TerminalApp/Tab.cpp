@@ -456,7 +456,8 @@ namespace winrt::TerminalApp::implementation
 
         if (_iconHidden != hide)
         {
-            if (hide)
+            // A completed progress ring must still respect the current theme.
+            if (hide || _lastIconStyle == IconStyle::Hidden)
             {
                 Icon({});
                 TabViewItem().IconSource(IconSource{ nullptr });
@@ -2293,13 +2294,15 @@ namespace winrt::TerminalApp::implementation
 
     void Tab::ThemeColor(const winrt::Microsoft::Terminal::Settings::Model::ThemeColor& focused,
                          const winrt::Microsoft::Terminal::Settings::Model::ThemeColor& unfocused,
-                         const til::color& tabRowColor)
+                         const til::color& tabRowColor,
+                         const bool highContrast)
     {
         ASSERT_UI_THREAD();
 
         _themeColor = focused;
         _unfocusedThemeColor = unfocused;
         _tabRowColor = tabRowColor;
+        _highContrast = highContrast;
         _RecalculateAndApplyTabColor();
     }
 
@@ -2314,6 +2317,14 @@ namespace winrt::TerminalApp::implementation
     // - <none>
     void Tab::_RecalculateAndApplyTabColor()
     {
+        // Keep picker, profile and VT colors for when contrast mode is turned off.
+        // While it is on, the template must use the system's foreground/background pair.
+        if (_highContrast)
+        {
+            _ClearTabBackgroundColor();
+            return;
+        }
+
         // GetTabColor will return the color set by the color picker, or the
         // color specified in the profile. If neither of those were set,
         // then look to _themeColor to see if there's a value there.

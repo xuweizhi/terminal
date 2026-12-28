@@ -89,6 +89,8 @@ namespace TerminalAppLocalTests
 
         TEST_METHOD(CreateSimpleTerminalXamlType);
         TEST_METHOD(CreateTerminalMuxXamlType);
+        TEST_METHOD(TabRowAppearance);
+        TEST_METHOD(TabIconAfterProgress);
 
         TEST_METHOD(CreateTerminalPage);
 
@@ -199,6 +201,112 @@ namespace TerminalAppLocalTests
             VERIFY_IS_NOT_NULL(tabRowControl);
         });
         VERIFY_SUCCEEDED(result);
+    }
+
+    void TabTests::TabRowAppearance()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        CascadiaSettings settings{ LR"({
+            "defaultProfile": "{6239a42c-1111-49a3-80bd-e8fdd045185c}",
+            "showTabsInTitlebar": false,
+            "theme": "Test",
+            "themes": [{
+                "name": "Test",
+                "tabRow": { "background": "#151F30" },
+                "tab": { "showCloseButton": "hover", "iconStyle": "monochrome" }
+            }],
+            "profiles": [
+                { "name": "Local", "guid": "{6239a42c-1111-49a3-80bd-e8fdd045185c}", "icon": "ms-appx:///taef.png", "closeOnExit": "never" },
+                { "name": "Second", "guid": "{6239a42c-2222-49a3-80bd-e8fdd045185c}", "closeOnExit": "never" }
+            ]
+        })", {} };
+        winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage> page;
+        _initializeTerminalPage(page, settings);
+        TestOnUIThread([&]() {
+            page->WindowActivated(true);
+            page->_OpenNewTab(NewTerminalArgs{ 1 });
+            VERIFY_IS_TRUE(page->_SelectTab(1));
+            ActionEventArgs split{ SplitPaneArgs{ SplitType::Duplicate } };
+            page->_HandleSplitPane(nullptr, split);
+            page->UpdateLayout();
+        });
+        TestOnUIThread([&]() {
+            using winrt::MUX::Controls::TabViewCloseButtonOverlayMode;
+            using winrt::MUX::Controls::TabViewItem;
+            const auto view = page->_tabView;
+            VERIFY_ARE_EQUAL(2u, view.TabItems().Size());
+            VERIFY_IS_TRUE(view.CloseButtonOverlayMode() == TabViewCloseButtonOverlayMode::OnPointerOver);
+            const auto first = page->_tabs.GetAt(0).TabViewItem();
+            const auto second = page->_tabs.GetAt(1).TabViewItem();
+            VERIFY_IS_TRUE(first.IconSource().as<winrt::MUX::Controls::BitmapIconSource>().ShowAsMonochrome());
+            VERIFY_IS_TRUE(second.IsSelected());
+            VERIFY_ARE_EQUAL(2, page->_GetFocusedTabImpl()->GetLeafPaneCount());
+            const auto surface = [](const TabViewItem& item) {
+                return Media::VisualTreeHelper::GetChild(item, 0).as<FrameworkElement>().FindName(L"TabContainer").as<Grid>();
+            };
+            const auto inactive = surface(first);
+            const auto active = surface(second);
+            VERIFY_IS_TRUE((active.CornerRadius() == CornerRadius{ 6, 6, 6, 6 }));
+            VERIFY_IS_TRUE(active.ActualHeight() > 0 && active.ActualHeight() < second.ActualHeight());
+            VERIFY_IS_TRUE(inactive.Background().as<Media::SolidColorBrush>().Color().A == 0);
+            const auto selectedColor = active.Background().as<Media::SolidColorBrush>().Color();
+            VERIFY_IS_TRUE(selectedColor.A == 255);
+
+            const auto secondTab = page->_GetTabImpl(page->_tabs.GetAt(1));
+            const auto close = active.FindName(L"CloseButton").as<Button>();
+            secondTab->CloseButtonVisibility(TabCloseButtonVisibility::Never);
+            VERIFY_IS_TRUE(close.Visibility() == Visibility::Collapsed);
+            secondTab->CloseButtonVisibility(TabCloseButtonVisibility::Always);
+            VERIFY_IS_TRUE(close.Visibility() == Visibility::Visible);
+
+            const auto custom = winrt::Windows::UI::Colors::Orange();
+            page->_applyThemeColors(false);
+            secondTab->SetRuntimeTabColor(custom);
+            VERIFY_IS_TRUE(active.Background().as<Media::SolidColorBrush>().Color() == custom);
+            page->_applyThemeColors(true);
+            const auto systemBrush = Application::Current().Resources().Lookup(winrt::box_value(L"TabViewBackground"));
+            VERIFY_IS_TRUE(page->TitlebarBrush() == systemBrush.as<Media::Brush>());
+            VERIFY_IS_TRUE(active.Background().as<Media::SolidColorBrush>().Color() == selectedColor);
+            page->_applyThemeColors(false);
+            VERIFY_IS_TRUE((page->TitlebarBrush().as<Media::SolidColorBrush>().Color() == winrt::Windows::UI::Color{ 255, 21, 31, 48 }));
+            VERIFY_IS_TRUE(active.Background().as<Media::SolidColorBrush>().Color() == custom);
+
+            VERIFY_IS_TRUE(VisualStateManager::GoToState(first, L"PointerOver", false));
+            VERIFY_IS_TRUE(inactive.Background().as<Media::SolidColorBrush>().Color().A > 0);
+            VERIFY_IS_TRUE(VisualStateManager::GoToState(first, L"Normal", false));
+            VERIFY_IS_TRUE(page->_SelectTab(0));
+            VERIFY_ARE_EQUAL(1, page->_GetFocusedTabImpl()->GetLeafPaneCount());
+            // Selecting a different tab reapplies the system's contrast setting.
+            page->_applyThemeColors(false);
+            VERIFY_IS_TRUE(active.Background().Opacity() < 1.0);
+            secondTab->ResetRuntimeTabColor();
+            VERIFY_IS_TRUE(active.Background().as<Media::SolidColorBrush>().Color().A == 0);
+        });
+    }
+
+    void TabTests::TabIconAfterProgress()
+    {
+        auto page = _commonSetup();
+        TestOnUIThread([&]() {
+            const auto tab = page->_GetFocusedTabImpl();
+            const auto item = tab->TabViewItem();
+            const winrt::hstring icon{ L"ms-appx:///taef.png" };
+            tab->UpdateIcon(icon, IconStyle::Default);
+            VERIFY_IS_NOT_NULL(item.IconSource());
+            tab->HideIcon(true);
+            VERIFY_IS_NULL(item.IconSource());
+            tab->UpdateIcon(icon, IconStyle::Hidden);
+            tab->HideIcon(false);
+            VERIFY_IS_NULL(item.IconSource());
+            VERIFY_IS_TRUE(tab->Icon().empty());
+            tab->UpdateIcon(icon, IconStyle::Monochrome);
+            tab->HideIcon(true);
+            tab->HideIcon(false);
+            VERIFY_IS_TRUE(item.IconSource().as<winrt::MUX::Controls::BitmapIconSource>().ShowAsMonochrome());
+        });
     }
 
     void TabTests::CreateTerminalPage()
@@ -1545,9 +1653,17 @@ namespace TerminalAppLocalTests
                 VERIFY_IS_TRUE(received.empty());
             });
         };
+        // During split layout focus can briefly return to the sibling. Wait for
+        // the target leaf so we test cancellation, not the wrong-pane guard.
+        waitFor([&] {
+            const auto control = page->_GetFocusedTabImpl()->GetActivePane()->GetTerminalControl();
+            return control && control.Connection() == second;
+        });
+
         // Toggling back while the snippet lookup is pending must not revive it.
         TestOnUIThread([&] {
             page->_PreviewQuickCommands(second);
+            VERIFY_IS_TRUE(page->_quickCommandsOpen);
             const auto tab = page->_GetFocusedTabImpl();
             tab->ToggleBroadcastInput();
             tab->ToggleBroadcastInput();

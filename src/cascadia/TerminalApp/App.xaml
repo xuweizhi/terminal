@@ -198,6 +198,15 @@
                             <SolidColorBrush x:Key="M4SidebarDivider" Color="#243349" />
                             <SolidColorBrush x:Key="M4SidebarActiveDetail" Color="#B7C8E0" />
 
+                            <StaticResource x:Key="TabViewBorderBrush" ResourceKey="M4SidebarDivider" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="M4SidebarCardSelected" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundPointerOver" ResourceKey="M4SidebarCardHover" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundPressed" ResourceKey="M4SidebarCardSelected" />
+                            <StaticResource x:Key="TabViewItemHeaderForeground" ResourceKey="M4SidebarForeground" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundSelected" ResourceKey="M4SidebarForeground" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundPointerOver" ResourceKey="M4SidebarForeground" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundPressed" ResourceKey="M4SidebarForeground" />
+
                             <StaticResource x:Key="UnfocusedBorderBrush"
                                             ResourceKey="TabViewBackground" />
 
@@ -227,6 +236,15 @@
                             <SolidColorBrush x:Key="M4SidebarOnAccent" Color="#FFFFFF" />
                             <SolidColorBrush x:Key="M4SidebarDivider" Color="#D5DCE8" />
                             <SolidColorBrush x:Key="M4SidebarActiveDetail" Color="#445269" />
+
+                            <StaticResource x:Key="TabViewBorderBrush" ResourceKey="M4SidebarDivider" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="M4SidebarCardSelected" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundPointerOver" ResourceKey="M4SidebarCardHover" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundPressed" ResourceKey="M4SidebarCardSelected" />
+                            <StaticResource x:Key="TabViewItemHeaderForeground" ResourceKey="M4SidebarForeground" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundSelected" ResourceKey="M4SidebarForeground" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundPointerOver" ResourceKey="M4SidebarForeground" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundPressed" ResourceKey="M4SidebarForeground" />
 
                             <StaticResource x:Key="UnfocusedBorderBrush"
                                             ResourceKey="TabViewBackground" />
@@ -264,6 +282,16 @@
                             <StaticResource x:Key="M4SidebarOnAccent" ResourceKey="SystemColorHighlightTextColorBrush" />
                             <StaticResource x:Key="M4SidebarDivider" ResourceKey="SystemColorWindowTextColorBrush" />
                             <StaticResource x:Key="M4SidebarActiveDetail" ResourceKey="SystemColorWindowTextColorBrush" />
+
+                            <StaticResource x:Key="TabViewBorderBrush" ResourceKey="M4SidebarDivider" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="SystemColorHighlightColorBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundPointerOver" ResourceKey="SystemColorHighlightColorBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundPressed" ResourceKey="SystemColorHighlightColorBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderForeground" ResourceKey="M4SidebarForeground" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundSelected" ResourceKey="SystemColorHighlightTextColorBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundPointerOver" ResourceKey="SystemColorHighlightTextColorBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundPressed" ResourceKey="SystemColorHighlightTextColorBrush" />
+                            <StaticResource x:Key="UnfocusedBorderBrush" ResourceKey="TabViewBackground" />
 
                             <StaticResource x:Key="SettingsUiTabBrush"
                                             ResourceKey="SystemControlBackgroundBaseLowBrush" />

@@ -4576,8 +4576,9 @@ namespace winrt::TerminalApp::implementation
 
         const auto res = Application::Current().Resources();
 
-        const auto defaultBackgroundKey = winrt::box_value(L"TabViewItemHeaderBackground");
-        const auto defaultForegroundKey = winrt::box_value(L"SystemControlForegroundBaseHighBrush");
+        // The new-tab glyph sits on the same surface as an unselected tab.
+        const auto defaultBackgroundKey = winrt::box_value(L"TabViewBackground");
+        const auto defaultForegroundKey = winrt::box_value(L"TabViewItemHeaderForeground");
         winrt::Windows::UI::Xaml::Media::SolidColorBrush backgroundBrush;
         winrt::Windows::UI::Xaml::Media::SolidColorBrush foregroundBrush;
 
@@ -5194,13 +5195,19 @@ namespace winrt::TerminalApp::implementation
 
     void TerminalPage::_updateThemeColors()
     {
+        _applyThemeColors(Windows::UI::ViewManagement::AccessibilitySettings{}.HighContrast());
+    }
+
+    void TerminalPage::_applyThemeColors(const bool highContrast)
+    {
         if (_settings == nullptr)
         {
             return;
         }
 
         const auto theme = _settings.GlobalSettings().CurrentTheme(_currentWindowSettings());
-        auto requestedTheme{ theme.RequestedTheme() };
+        // Explicit tab row colors and acrylic would mask the system contrast palette.
+        const auto requestedTheme = highContrast ? ElementTheme::Default : theme.RequestedTheme();
 
         {
             _updatePaneResources(requestedTheme);
@@ -5239,11 +5246,10 @@ namespace winrt::TerminalApp::implementation
         }
 
         // GH#19604: Get the theme's tabRow color to use as the acrylic tint.
-        const auto tabRowBg{ theme.TabRow() ? (_activated ? theme.TabRow().Background() :
-                                                            theme.TabRow().UnfocusedBackground()) :
-                                              ThemeColor{ nullptr } };
+        const auto tabRowTheme = highContrast ? nullptr : theme.TabRow();
+        const auto tabRowBg = tabRowTheme ? (_activated ? tabRowTheme.Background() : tabRowTheme.UnfocusedBackground()) : nullptr;
 
-        if (_currentWindowSettings().UseAcrylicInTabRow() && (_activated || _currentWindowSettings().EnableUnfocusedAcrylic()))
+        if (!highContrast && _currentWindowSettings().UseAcrylicInTabRow() && (_activated || _currentWindowSettings().EnableUnfocusedAcrylic()))
         {
             if (tabRowBg)
             {
@@ -5287,23 +5293,31 @@ namespace winrt::TerminalApp::implementation
         //
         // Do this second, so that we already know the bgColor of the titlebar.
         {
-            const auto tabBackground = theme.Tab() ? theme.Tab().Background() : nullptr;
-            const auto tabUnfocusedBackground = theme.Tab() ? theme.Tab().UnfocusedBackground() : nullptr;
+            const auto tabTheme = theme.Tab();
+            const auto tabBackground = tabTheme ? tabTheme.Background() : nullptr;
+            const auto tabUnfocusedBackground = tabTheme ? tabTheme.UnfocusedBackground() : nullptr;
             for (const auto& tab : _tabs)
             {
                 winrt::com_ptr<Tab> tabImpl;
                 tabImpl.copy_from(winrt::get_self<Tab>(tab));
-                tabImpl->ThemeColor(tabBackground, tabUnfocusedBackground, bgColor);
+                tabImpl->ThemeColor(tabBackground, tabUnfocusedBackground, bgColor, highContrast);
             }
         }
         // Update the new tab button to have better contrast with the new color.
         // In theory, it would be convenient to also change these for the
         // inactive tabs as well, but we're leaving that as a follow up.
-        _SetNewTabButtonColor(bgColor, bgColor);
+        if (highContrast)
+        {
+            _ClearNewTabButtonColor();
+        }
+        else
+        {
+            _SetNewTabButtonColor(bgColor, bgColor);
+        }
 
         // Third: the window frame. This is basically the same logic as the tab row background.
         // We'll set our `FrameBrush` property, for the window to later use.
-        const auto windowTheme{ theme.Window() };
+        const auto windowTheme{ highContrast ? nullptr : theme.Window() };
         if (auto windowFrame{ windowTheme ? (_activated ? windowTheme.Frame() :
                                                           windowTheme.UnfocusedFrame()) :
                                             ThemeColor{ nullptr } })

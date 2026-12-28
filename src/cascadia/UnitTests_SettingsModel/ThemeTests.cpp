@@ -59,6 +59,12 @@ namespace SettingsModelUnitTests
             if (portable)
             {
                 VERIFY_ARE_EQUAL(L"深空蓝", theme.Name());
+                VERIFY_IS_TRUE(theme.Window().UseMica());
+                VERIFY_ARE_EQUAL(rgb(0x15, 0x1f, 0x30), theme.TabRow().Background().Color());
+                VERIFY_ARE_EQUAL(rgb(0x0d, 0x14, 0x21), theme.TabRow().UnfocusedBackground().Color());
+                VERIFY_IS_NOT_NULL(theme.Tab());
+                VERIFY_ARE_EQUAL(Settings::Model::TabCloseButtonVisibility::Hover, theme.Tab().ShowCloseButton());
+                VERIFY_ARE_EQUAL(Settings::Model::IconStyle::Monochrome, theme.Tab().IconStyle());
                 VERIFY_ARE_EQUAL(winrt::Windows::UI::Xaml::ElementTheme::Dark, theme.RequestedTheme());
                 VERIFY_ARE_EQUAL(L"深空蓝", appearance.DarkColorSchemeName());
                 VERIFY_ARE_EQUAL(L"深空蓝", appearance.LightColorSchemeName());
