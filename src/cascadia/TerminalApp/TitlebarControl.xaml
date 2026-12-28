@@ -43,11 +43,12 @@
                               Grid.Column="2"
                               HorizontalAlignment="Right" />
 
-    <!--  This border needs to be added manually until GH#10320 is fixed  -->
+    <!-- Continue the tab strip divider across the drag region and caption buttons. -->
     <Border Grid.Column="1"
             Grid.ColumnSpan="2"
             Height="1"
             VerticalAlignment="Bottom"
-            Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+            Background="{ThemeResource M4SidebarDivider}"
+            IsHitTestVisible="False" />
 </Grid>
 

@@ -334,6 +334,10 @@ void SettingsLoader::ApplyRuntimeInitialSettings(bool portable)
         row->Background(ThemeColor::FromColor({ 0x15, 0x1f, 0x30, 0xff }));
         row->UnfocusedBackground(ThemeColor::FromColor(scheme->Background()));
         theme->TabRow(*row);
+        const auto tab = winrt::make_self<TabTheme>();
+        tab->ShowCloseButton(Model::TabCloseButtonVisibility::Hover);
+        tab->IconStyle(Model::IconStyle::Monochrome);
+        theme->Tab(*tab);
         userSettings.globals->AddTheme(*theme);
         userSettings.globals->Theme(winrt::make<ThemePair>(name));
     }
