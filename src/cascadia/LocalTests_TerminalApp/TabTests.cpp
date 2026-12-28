@@ -6,6 +6,7 @@
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
 #include <winrt/Windows.UI.Xaml.Automation.Provider.h>
 
+#include "../TerminalApp/ConnectionSidebar.h"
 #include "../TerminalApp/TerminalPage.h"
 #include "../TerminalApp/TerminalWindow.h"
 #include "../TerminalApp/MinMaxCloseControl.h"
@@ -82,6 +83,7 @@ namespace TerminalAppLocalTests
         TEST_METHOD(ConnectionSidebarEditor);
         TEST_METHOD(ConnectionSidebarSaveAndInherit);
         TEST_METHOD(ConnectionSidebarMenuAndKeyboard);
+        TEST_METHOD(ConnectionSidebarToolSections);
         TEST_METHOD(ConnectionSidebarDiscoveredHostGroup);
         TEST_METHOD(QuickCommandIsolation);
 
@@ -1104,6 +1106,121 @@ namespace TerminalAppLocalTests
         });
     }
 
+    void TabTests::ConnectionSidebarToolSections()
+    {
+        BEGIN_TEST_METHOD_PROPERTIES()
+            TEST_METHOD_PROPERTY(L"IsolationLevel", L"Method")
+        END_TEST_METHOD_PROPERTIES()
+
+        const auto restore = testConnectionData("{}");
+        CascadiaSettings settings{ LR"({
+            "defaultProfile": "{6239a42c-1111-49a3-80bd-e8fdd045185c}",
+            "profiles": [
+                { "name": "Default", "guid": "{6239a42c-1111-49a3-80bd-e8fdd045185c}", "closeOnExit": "never" },
+                { "name": "Test SSH", "guid": "{6239a42c-2222-49a3-80bd-e8fdd045185c}" }
+            ]
+        })", {} };
+        settings.ActiveProfiles().GetAt(1).Source(L"Windows.Terminal.SSH");
+        settings.ActiveProfiles().GetAt(1).Commandline(LR"("ssh.exe" qa-host)");
+        winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage> page;
+        _initializeTerminalPage(page, settings);
+        TestOnUIThread([&]() {
+            page->Connections().FindName(L"ConnectionSearch").as<TextBox>().Text(L"qa-host");
+        });
+        invokeSidebarButton(page, L"ToolOpen");
+        TestOnUIThread([&]() {
+            const auto sidebar = page->Connections();
+            const auto files = sidebar.FindName(L"RemoteFiles").as<ListView>();
+            sidebar.UpdateLayout();
+            for (auto name : { L"CredentialTab", L"ForwardTab", L"SftpTab" })
+            {
+                VERIFY_IS_TRUE(sidebar.FindName(name).as<RadioButton>().ActualWidth() >= 80);
+            }
+            VERIFY_IS_NOT_NULL(files.ItemTemplate());
+            VERIFY_IS_NOT_NULL(sidebar.FindName(L"TransferLog").as<ListView>().ItemTemplate());
+            VERIFY_IS_TRUE(files.AllowDrop());
+            const auto credentials = sidebar.FindName(L"CredentialSection").as<StackPanel>();
+            const auto forwards = sidebar.FindName(L"ForwardSection").as<StackPanel>();
+            const auto sftp = sidebar.FindName(L"SftpSection").as<StackPanel>();
+            VERIFY_IS_TRUE(credentials.Visibility() == Visibility::Visible);
+            VERIFY_IS_TRUE(forwards.Visibility() == Visibility::Collapsed);
+            VERIFY_IS_TRUE(sftp.Visibility() == Visibility::Collapsed);
+            sidebar.FindName(L"ForwardTab").as<RadioButton>().IsChecked(true);
+            VERIFY_IS_TRUE(credentials.Visibility() == Visibility::Collapsed);
+            VERIFY_IS_TRUE(forwards.Visibility() == Visibility::Visible);
+            VERIFY_IS_TRUE(sftp.Visibility() == Visibility::Collapsed);
+        });
+        invokeSidebarButton(page, L"ForwardSave");
+        TestOnUIThread([&]() {
+            const auto sidebar = page->Connections();
+            VERIFY_IS_TRUE(sidebar.FindName(L"ForwardFeedback").as<Grid>().Visibility() == Visibility::Visible);
+        });
+        invokeSidebarButton(page, L"ToolTunnel");
+        TestOnUIThread([&]() {
+            const auto sidebar = page->Connections();
+            VERIFY_IS_TRUE(sidebar.FindName(L"ForwardMessage").as<TextBlock>().Text() == L"请填写有效主机和 1–65535 的端口号。");
+            VERIFY_IS_TRUE(sidebar.FindName(L"ToolFeedback").as<Grid>().Visibility() == Visibility::Collapsed);
+            sidebar.FindName(L"SftpTab").as<RadioButton>().IsChecked(true);
+            VERIFY_IS_TRUE(sidebar.FindName(L"ForwardSection").as<StackPanel>().Visibility() == Visibility::Collapsed);
+            VERIFY_IS_TRUE(sidebar.FindName(L"SftpSection").as<StackPanel>().Visibility() == Visibility::Visible);
+            VERIFY_IS_TRUE(sidebar.FindName(L"PathBar").as<Grid>().Visibility() == Visibility::Visible);
+            VERIFY_IS_TRUE(sidebar.FindName(L"RemotePath").as<TextBox>().Visibility() == Visibility::Collapsed);
+        });
+        invokeSidebarButton(page, L"EditRemotePath");
+        TestOnUIThread([&]() {
+            const auto path = page->Connections().FindName(L"RemotePath").as<TextBox>();
+            VERIFY_IS_TRUE(path.Visibility() == Visibility::Visible);
+            path.Text(L"/资料 1/日志/2026/");
+        });
+        // No bound credential. Navigation must not initiate a connection.
+        invokeSidebarButton(page, L"FileList");
+        TestOnUIThread([&]() {
+            const auto sidebar = page->Connections();
+            const auto crumbs = sidebar.FindName(L"RemoteBreadcrumbs").as<winrt::MUX::Controls::BreadcrumbBar>().ItemsSource().as<IVector<winrt::IInspectable>>();
+            VERIFY_ARE_EQUAL(4u, crumbs.Size());
+            VERIFY_IS_TRUE(winrt::unbox_value<winrt::hstring>(crumbs.GetAt(0)) == L"/");
+            VERIFY_IS_TRUE(winrt::unbox_value<winrt::hstring>(crumbs.GetAt(1)) == L"资料 1");
+            VERIFY_IS_TRUE(winrt::unbox_value<winrt::hstring>(crumbs.GetAt(3)) == L"2026");
+            VERIFY_IS_TRUE(sidebar.FindName(L"TransferFeedback").as<Grid>().Visibility() == Visibility::Visible);
+            VERIFY_IS_TRUE(sidebar.FindName(L"TransferProgress").as<ProgressBar>().Visibility() == Visibility::Collapsed);
+
+            // Binding the actual projected collection is important: an ItemTemplate
+            // alone does not guarantee the ListView can enumerate the typed rows.
+            const auto impl = winrt::get_self<winrt::TerminalApp::implementation::ConnectionSidebar>(sidebar);
+            const auto list = sidebar.FindName(L"RemoteFiles").as<ListView>();
+            std::vector<RemoteFileItem> rows;
+            for (uint32_t i = 0; i < 100; ++i)
+            {
+                rows.push_back(winrt::make<winrt::TerminalApp::implementation::RemoteFileItem>(
+                    L"资料 " + winrt::to_hstring(i), i == 0, i == 0 ? L"文件夹" : L"0 B", L"—"));
+            }
+            impl->_setListing(std::move(rows), L"/资料 1/日志/2026/", L"fixture");
+            VERIFY_ARE_EQUAL(100u, list.Items().Size());
+            const auto folder = list.Items().GetAt(0).as<RemoteFileItem>();
+            VERIFY_IS_TRUE(folder.IsFolder());
+            list.SelectedIndex(99);
+            list.ScrollIntoView(list.SelectedItem());
+            list.UpdateLayout();
+            const auto file = list.SelectedItem().as<RemoteFileItem>();
+            VERIFY_IS_TRUE(!file.IsFolder() && file.Name() == L"资料 99");
+            VERIFY_IS_TRUE(file.SizeText() == L"0 B" && file.ModifiedText() == L"—");
+            VERIFY_IS_TRUE(folder.Glyph() != file.Glyph());
+        });
+        invokeSidebarButton(page, L"FileUp");
+        TestOnUIThread([&]() {
+            VERIFY_IS_TRUE(page->Connections().FindName(L"RemotePath").as<TextBox>().Text() == L"/资料 1/日志");
+            VERIFY_ARE_EQUAL(0u, page->Connections().FindName(L"RemoteFiles").as<ListView>().Items().Size());
+        });
+        invokeSidebarButton(page, L"ToolBack");
+        invokeSidebarButton(page, L"ToolOpen");
+        TestOnUIThread([&]() {
+            const auto sidebar = page->Connections();
+            VERIFY_IS_TRUE(sidebar.FindName(L"TransferFeedback").as<Grid>().Visibility() == Visibility::Collapsed);
+            VERIFY_IS_TRUE(sidebar.FindName(L"ForwardFeedback").as<Grid>().Visibility() == Visibility::Collapsed);
+            VERIFY_IS_TRUE(sidebar.FindName(L"RemotePath").as<TextBox>().Text() == L"/");
+        });
+    }
+
     void TabTests::ConnectionSidebarDiscoveredHostGroup()
     {
         BEGIN_TEST_METHOD_PROPERTIES()
@@ -1149,6 +1266,14 @@ namespace TerminalAppLocalTests
             savedCredential = data.GetNamedObject(L"credentials").GetNamedString(id);
             VERIFY_IS_TRUE(std::wstring_view{ data.Stringify() }.find(L"temporary-test-value") == std::wstring_view::npos);
             VERIFY_IS_TRUE(page->Connections().FindName(L"ToolPassword").as<PasswordBox>().Password().empty());
+            VERIFY_IS_TRUE(page->Connections().FindName(L"ToolFeedback").as<Grid>().Visibility() == Visibility::Visible);
+        });
+        invokeSidebarButton(page, L"ToolBack");
+        invokeSidebarButton(page, L"ToolOpen");
+        TestOnUIThread([&]() {
+            const auto sidebar = page->Connections();
+            VERIFY_IS_TRUE(sidebar.FindName(L"SftpSection").as<StackPanel>().Visibility() == Visibility::Visible);
+            sidebar.FindName(L"CredentialTab").as<RadioButton>().IsChecked(true);
         });
         // A malformed fingerprint must not replace a previously usable credential.
         TestOnUIThread([&]() {
@@ -1163,10 +1288,12 @@ namespace TerminalAppLocalTests
             VERIFY_IS_TRUE(page->Connections().FindName(L"ToolPassword").as<PasswordBox>().Password().empty());
             page->Connections().FindName(L"FilePin").as<TextBox>().Text(L"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
             page->Connections().FindName(L"FilePort").as<TextBox>().Text(L"2222");
+            page->Connections().FindName(L"SftpTab").as<RadioButton>().IsChecked(true);
         });
         invokeSidebarButton(page, L"FileList");
         TestOnUIThread([&]() {
             VERIFY_IS_TRUE(page->Connections().FindName(L"TransferState").as<TextBlock>().Text() == L"请核对主机、端口、用户名和指纹，选择密钥或保存密码后读取目录。");
+            page->Connections().FindName(L"CredentialTab").as<RadioButton>().IsChecked(true);
         });
         invokeSidebarButton(page, L"ToolErase");
         WSADATA socketData{};
@@ -1187,6 +1314,7 @@ namespace TerminalAppLocalTests
             VERIFY_IS_TRUE(TerminalConnections::checkLoopbackPort(port) != 0);
             TestOnUIThread([&]() {
                 const auto sidebar = page->Connections();
+                sidebar.FindName(L"ForwardTab").as<RadioButton>().IsChecked(true);
                 sidebar.FindName(L"ToolLocal").as<TextBox>().Text(winrt::to_hstring(port));
                 sidebar.FindName(L"ToolHost").as<TextBox>().Text(L"db");
                 sidebar.FindName(L"ToolRemote").as<TextBox>().Text(L"80");

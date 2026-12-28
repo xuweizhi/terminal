@@ -28,8 +28,8 @@ function serve(sftp) {
         handles.set(handle, { name, page: 0 });
         sftp.handle(id, Buffer.from(handle));
     };
-    const entry = (filename, folder = false) => ({
-        filename, longname: filename, attrs: { mode: folder ? 0o40700 : 0o100600 },
+    const entry = (filename, folder = false, attrs = {}) => ({
+        filename, longname: filename, attrs: { mode: folder ? 0o40700 : 0o100600, ...attrs },
     });
     sftp.on('error', () => {});
     // Deliberately leave channel EOF unacknowledged. The next queued
@@ -43,9 +43,9 @@ function serve(sftp) {
         const page = directory.page++;
         if (directory.name === '/') {
             if (!page) return sftp.name(id, [entry('.', true), entry('..', true), entry('资料 1', true)]);
-            if (page === 1) return sftp.name(id, [entry('empty'), entry('../bad'), entry('a\\b'), entry('a\nb')]);
+            if (page === 1) return sftp.name(id, [entry('empty', false, { size: 0, atime: 1700000001, mtime: 1700000000 }), entry('../bad'), entry('a\\b'), entry('a\nb')]);
         } else if (!page && files.has(uploaded)) {
-            return sftp.name(id, [entry('测试 data.bin')]);
+            return sftp.name(id, [entry('测试 data.bin', false, { size: files.get(uploaded).length })]);
         }
         sftp.status(id, status.EOF);
     });

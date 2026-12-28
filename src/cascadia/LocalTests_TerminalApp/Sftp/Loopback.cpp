@@ -129,6 +129,10 @@ try
     require(listing.size() == 2, "unexpected or unsafe listing entries");
     require(std::ranges::any_of(listing, [](const auto& entry) { return entry.folder && entry.name == "资料 1"; }), "missing directory");
     require(std::ranges::any_of(listing, [](const auto& entry) { return !entry.folder && entry.name == "empty"; }), "missing file");
+    const auto& folder = listing[0];
+    const auto& empty = listing[1];
+    require(!folder.size && !folder.modified && empty.size == 0u && empty.modified == 1700000000u,
+            "missing metadata or zero size confused with unknown");
     require(client.list("/资料 1").empty(), "expected empty subdirectory");
     expectFailure([&] { client.list("/denied"); }, "denied directory was readable");
     std::cout << "PASS UTF-8 directory, multi-page listing, filtered names, empty and denied directories\n";
@@ -136,11 +140,16 @@ try
     const std::string remote{ "/资料 1/测试 data.bin" };
     const fs::path local{ L"测试 data.bin" };
     const auto data = readFile("input.bin");
-    client.upload("input.bin", remote);
+    SftpClient::Progress sent;
+    client.upload("input.bin", remote, &sent);
+    require(sent.bytes == data.size() && sent.total == data.size(), "upload progress mismatch");
     const auto children = client.list("/资料 1");
     require(children.size() == 1 && !children[0].folder && children[0].name == "测试 data.bin", "uploaded entry missing");
     expectFailure([&] { client.upload("empty", remote); }, "overwrote remote file");
-    client.download(remote, local);
+    require(children[0].size == data.size() && !children[0].modified, "size without modification time");
+    SftpClient::Progress received;
+    client.download(remote, local, &received);
+    require(received.bytes == data.size() && received.total == data.size(), "download progress mismatch");
     expectFailure([&] { client.download("/empty", local); }, "overwrote local file");
     require(readFile(local) == data, "binary mismatch after round trip");
     client.upload("empty", "/zero");
@@ -158,7 +167,9 @@ try
     expectFailure([&] { client.download("/growing", "retry"); }, "oversized download accepted");
     require(!fs::exists("retry"), "oversized download left behind");
     client.upload("input.bin", "/unknown-size");
-    client.download("/unknown-size", "stream");
+    SftpClient::Progress streamed;
+    client.download("/unknown-size", "stream", &streamed);
+    require(streamed.bytes == data.size() && streamed.total == 0, "unknown length must stay indeterminate");
     require(readFile("stream") == data, "missing size metadata prevented download");
     std::cout << "PASS early EOF, file growth, partial cleanup and unknown-size streaming\n";
     client.download(remote, "retry");

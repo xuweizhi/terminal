@@ -8,12 +8,19 @@
 #include <memory>
 #include <set>
 
+namespace TerminalAppLocalTests
+{
+    class TabTests;
+}
+
 namespace TerminalConnections
 {
     struct KeyConfig;
 }
 #include "ConnectionGroup.g.h"
 #include "ConnectionItem.g.h"
+#include "RemoteFileItem.g.h"
+#include "TransferRecord.g.h"
 #include "ConnectionSidebar.g.h"
 
 namespace winrt::TerminalApp::implementation
@@ -71,6 +78,38 @@ namespace winrt::TerminalApp::implementation
         bool _canToggle;
     };
 
+    struct RemoteFileItem : RemoteFileItemT<RemoteFileItem>
+    {
+        RemoteFileItem(const hstring& name, bool folder, const hstring& size, const hstring& modified) :
+            _name{ name }, _folder{ folder }, _size{ size }, _modified{ modified } {}
+
+        hstring Name() const noexcept { return _name; }
+        bool IsFolder() const noexcept { return _folder; }
+        hstring Glyph() const { return _folder ? L"\uE8B7" : L"\uE7C3"; }
+        hstring SizeText() const noexcept { return _size; }
+        hstring ModifiedText() const noexcept { return _modified; }
+        hstring ToString() const { return _name + L"，" + _size + L"，" + _modified; }
+
+    private:
+        hstring _name;
+        bool _folder;
+        hstring _size, _modified;
+    };
+
+    struct TransferRecord : TransferRecordT<TransferRecord>
+    {
+        TransferRecord(const hstring& glyph, const hstring& label, const hstring& detail) :
+            _glyph{ glyph }, _label{ label }, _detail{ detail } {}
+
+        hstring Glyph() const noexcept { return _glyph; }
+        hstring Label() const noexcept { return _label; }
+        hstring Detail() const noexcept { return _detail; }
+        hstring ToString() const { return _label + L"，" + _detail; }
+
+    private:
+        hstring _glyph, _label, _detail;
+    };
+
     struct ConnectionSidebar : ConnectionSidebarT<ConnectionSidebar>
     {
         ConnectionSidebar();
@@ -105,6 +144,13 @@ namespace winrt::TerminalApp::implementation
         void _removeConnection();
         hstring _sshAlias(const hstring& id);
         void _showTools();
+        void _selectToolSection();
+        void _focusToolSection();
+        enum class Notice { Info, Busy, Success, Error };
+        static hstring _noticeGlyph(Notice kind);
+        void _toolMessage(const hstring& text, Notice kind = Notice::Error);
+        void _forwardMessage(const hstring& text, Notice kind = Notice::Error);
+        void _transferState(const hstring& text, Notice kind = Notice::Error);
         void _runTool(bool sftp);
         void _refreshForwards();
         void _changeForward(bool remove);
@@ -135,7 +181,14 @@ namespace winrt::TerminalApp::implementation
             uint64_t revision;
         };
         std::vector<FileTask> _fileTasks;
-        std::vector<std::pair<hstring, bool>> _files;
+        void _clearListing();
+        void _setListing(std::vector<TerminalApp::RemoteFileItem>&& files, const hstring& path, const hstring& target);
+        void _editRemotePath();
+        void _setRemotePath(const hstring& path);
+        void _browse(const hstring& path);
+        void _openFolder(const TerminalApp::RemoteFileItem& item);
+        hstring _displayPath;
+        std::vector<size_t> _crumbEnds;
         hstring _listedPath;
         bool _transferring{};
         winrt::fire_and_forget _dropFiles(Windows::UI::Xaml::DragEventArgs args);
@@ -159,6 +212,8 @@ namespace winrt::TerminalApp::implementation
         std::map<hstring, hstring> _profileGroups;
         std::set<hstring> _collapsedGroups;
         std::vector<Row> _rows;
+
+        friend class TerminalAppLocalTests::TabTests;
     };
 }
 

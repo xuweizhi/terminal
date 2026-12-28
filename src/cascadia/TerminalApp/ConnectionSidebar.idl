@@ -24,6 +24,22 @@ namespace TerminalApp
         Windows.Foundation.Collections.IObservableVector<ConnectionItem> Items { get; };
     }
 
+    runtimeclass RemoteFileItem : Windows.Foundation.IStringable
+    {
+        String Name { get; };
+        Boolean IsFolder { get; };
+        String Glyph { get; };
+        String SizeText { get; };
+        String ModifiedText { get; };
+    }
+
+    runtimeclass TransferRecord : Windows.Foundation.IStringable
+    {
+        String Glyph { get; };
+        String Label { get; };
+        String Detail { get; };
+    }
+
     [default_interface] runtimeclass ConnectionSidebar : Windows.UI.Xaml.Controls.UserControl
     {
         ConnectionSidebar();
