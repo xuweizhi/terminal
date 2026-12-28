@@ -6,11 +6,13 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 
 namespace TerminalConnections
 {
     struct KeyConfig;
 }
+#include "ConnectionGroup.g.h"
 #include "ConnectionItem.g.h"
 #include "ConnectionSidebar.g.h"
 
@@ -36,12 +38,46 @@ namespace winrt::TerminalApp::implementation
         bool _ssh, _favorite;
     };
 
+    // CollectionViewSource flattens only Items into the selection model.
+    // Keep the full, sorted membership so a toggle need not replace the view.
+    struct ConnectionGroup : ConnectionGroupT<ConnectionGroup>
+    {
+        ConnectionGroup(const hstring& key, std::vector<TerminalApp::ConnectionItem>&& members, bool collapsed, bool canToggle);
+
+        static std::wstring_view DisplayName(const hstring& key) noexcept
+        {
+            if (key.empty())
+            {
+                return L"未分组";
+            }
+            return key == L"未分组" ? L"未分组（自定义）" : std::wstring_view{ key };
+        }
+
+        hstring Label() const { return hstring{ DisplayName(_key) }; }
+        hstring Count() const { return to_hstring(_members.size()); }
+        hstring Glyph() const { return _items.Size() ? L"\uE70D" : L"\uE76C"; }
+        hstring AccessibleName() const;
+        bool CanToggle() const noexcept { return _canToggle; }
+        auto Items() const noexcept { return _items; }
+        til::property_changed_event PropertyChanged;
+
+        const hstring& Key() const noexcept { return _key; }
+        void Toggle();
+
+    private:
+        hstring _key;
+        std::vector<TerminalApp::ConnectionItem> _members;
+        Windows::Foundation::Collections::IObservableVector<TerminalApp::ConnectionItem> _items;
+        bool _canToggle;
+    };
+
     struct ConnectionSidebar : ConnectionSidebarT<ConnectionSidebar>
     {
         ConnectionSidebar();
         void SetSettings(const Microsoft::Terminal::Settings::Model::CascadiaSettings& settings);
 
         hstring GroupForProfile(const guid& id) const;
+        void GroupToggleClick(const Windows::Foundation::IInspectable& sender, const Windows::UI::Xaml::RoutedEventArgs&);
         void RowActionClick(const Windows::Foundation::IInspectable& sender, const Windows::UI::Xaml::RoutedEventArgs&);
 
         std::function<bool(const hstring&)> Launch;
@@ -59,6 +95,7 @@ namespace winrt::TerminalApp::implementation
 
         void _refreshConnections();
         void _filterConnections();
+        void _selectVisibleConnection(const TerminalApp::ConnectionItem& item, bool hasMatches);
         void _openConnection();
         void _editConnection(bool group, bool create);
         void _updateInheritance();
@@ -120,6 +157,7 @@ namespace winrt::TerminalApp::implementation
         bool _updatingGroups{};
         std::map<hstring, std::pair<hstring, bool>> _groupHints;
         std::map<hstring, hstring> _profileGroups;
+        std::set<hstring> _collapsedGroups;
         std::vector<Row> _rows;
     };
 }

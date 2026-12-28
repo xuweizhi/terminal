@@ -2,12 +2,12 @@
 // Licensed under the MIT license.
 
 #include "pch.h"
-#include <set>
 #include "SftpClient.h"
 #include "SftpDrop.h"
 #include "ForwardListener.h"
 #include "../TerminalSettingsModel/CredentialVault.h"
 #include "ConnectionSidebar.h"
+#include "ConnectionGroup.g.cpp"
 #include "ConnectionItem.g.cpp"
 #include "ConnectionSidebar.g.cpp"
 #include "AppLogic.h"
@@ -45,6 +45,66 @@ namespace winrt::TerminalApp::implementation
             return hstring{ alias };
         }
 
+        // Up/Down in a grouped ListView normally stop at each focusable header.
+        // Keep the card-to-card path and let Left move to the group's button.
+        void navigateGroups(const Windows::UI::Xaml::Controls::ListView& list, const Windows::UI::Xaml::Input::KeyRoutedEventArgs& e) try
+        {
+            using namespace Windows::UI::Xaml::Controls;
+            const auto key = e.Key();
+            if (key != VirtualKey::Left && key != VirtualKey::Up && key != VirtualKey::Down)
+            {
+                return;
+            }
+
+            const auto row = e.OriginalSource().try_as<ListViewItem>();
+            if (!row || !list.ItemsSource().try_as<Windows::UI::Xaml::Data::ICollectionView>())
+            {
+                return;
+            }
+            const auto window = Windows::UI::Core::CoreWindow::GetForCurrentThread();
+            for (const auto modifier : { VirtualKey::Control, VirtualKey::Shift, VirtualKey::Menu })
+            {
+                if (window && WI_IsFlagSet(window.GetKeyState(modifier), Windows::UI::Core::CoreVirtualKeyStates::Down))
+                {
+                    return;
+                }
+            }
+
+            const auto header = list.GroupHeaderContainerFromItemContainer(row).try_as<ListViewHeaderItem>();
+            if (key == VirtualKey::Left)
+            {
+                if (header)
+                {
+                    if (const auto button = header.ContentTemplateRoot().try_as<Button>())
+                    {
+                        e.Handled(button.Focus(FocusState::Keyboard));
+                    }
+                }
+                return;
+            }
+
+            const auto items = list.Items();
+            uint32_t index;
+            if (!items.IndexOf(row.Content(), index) || (key == VirtualKey::Up ? index == 0 : index + 1 == items.Size()))
+            {
+                return;
+            }
+            const auto item = items.GetAt(key == VirtualKey::Up ? index - 1 : index + 1);
+            auto next = list.ContainerFromItem(item).try_as<ListViewItem>();
+            if (!next)
+            {
+                list.ScrollIntoView(item);
+                list.UpdateLayout();
+                next = list.ContainerFromItem(item).try_as<ListViewItem>();
+            }
+            if (next && list.GroupHeaderContainerFromItemContainer(next) != header && next.Focus(FocusState::Keyboard))
+            {
+                list.SelectedItem(item);
+                e.Handled(true);
+            }
+        }
+        CATCH_LOG();
+
         void reloadSettings()
         {
             if (auto logic = AppLogic::Current())
@@ -52,6 +112,38 @@ namespace winrt::TerminalApp::implementation
                 logic->ReloadSettingsThrottled();
             }
         }
+    }
+
+    ConnectionGroup::ConnectionGroup(const hstring& key, std::vector<TerminalApp::ConnectionItem>&& members, bool collapsed, bool canToggle) :
+        _key{ key },
+        _members{ std::move(members) },
+        _items{ single_threaded_observable_vector<TerminalApp::ConnectionItem>() },
+        _canToggle{ canToggle }
+    {
+        if (!collapsed)
+        {
+            _items.ReplaceAll(_members);
+        }
+    }
+
+    hstring ConnectionGroup::AccessibleName() const
+    {
+        const auto action = !_canToggle ? L"" : _items.Size() ? L"收起分组 " : L"展开分组 ";
+        return action + Label() + L"，" + Count() + L" 个连接";
+    }
+
+    void ConnectionGroup::Toggle()
+    {
+        if (_items.Size())
+        {
+            _items.Clear();
+        }
+        else
+        {
+            _items.ReplaceAll(_members);
+        }
+        PropertyChanged.raise(*this, Windows::UI::Xaml::Data::PropertyChangedEventArgs{ L"Glyph" });
+        PropertyChanged.raise(*this, Windows::UI::Xaml::Data::PropertyChangedEventArgs{ L"AccessibleName" });
     }
 
     void ConnectionSidebar::SetSettings(const CascadiaSettings& settings)
@@ -204,35 +296,125 @@ namespace winrt::TerminalApp::implementation
         const auto selected = _selectAfterReload.empty() ? _selectedConnection() : _selectAfterReload;
         const auto group = _selectedGroup();
         const auto query = ConnectionSearch().Text();
-        _pendingRemoval.clear();
-        const auto list = ConnectionList();
-        std::vector<TerminalApp::ConnectionItem> visible;
-        visible.reserve(_rows.size());
+        // "Recent" is a single chronological list. Preserve the flat list for
+        // users who haven't assigned any profiles to groups, too.
+        const auto grouped = !_recentOnly && !_profileGroups.empty();
+        const auto canToggle = group.empty() && query.empty();
+        using Members = std::vector<TerminalApp::ConnectionItem>;
+        Members flat;
+        std::vector<std::pair<hstring, Members>> groups;
+        std::map<hstring, size_t> positions;
         TerminalApp::ConnectionItem selection{ nullptr };
+        size_t count = 0;
         for (const auto& row : _rows)
         {
+            const auto groupName = grouped ? ConnectionGroup::DisplayName(row.group) : std::wstring_view{ row.group };
             if ((_recentOnly && !row.last) || (!group.empty() && group != row.group) ||
-                (!matches(row.searchText, query) && !matches(row.group, query)))
+                (!matches(row.searchText, query) && !matches(groupName, query)))
             {
                 continue;
             }
+            ++count;
             if (row.item.Id() == selected)
             {
                 selection = row.item;
+                if (!_selectAfterReload.empty())
+                {
+                    // A newly saved connection must be visible after reload.
+                    _collapsedGroups.erase(row.group);
+                }
             }
-            visible.push_back(row.item);
+            if (grouped)
+            {
+                // First appearance preserves the existing favorite-first order.
+                const auto [it, inserted] = positions.try_emplace(row.group, groups.size());
+                if (inserted)
+                {
+                    groups.emplace_back(row.group, Members{});
+                }
+                groups[it->second].second.push_back(row.item);
+            }
+            else
+            {
+                flat.push_back(row.item);
+            }
         }
-        // After saving, never fall back to a different connection if the saved
-        // profile failed to load. In a regular search select the first match.
-        if (!selection && !visible.empty() && _selectAfterReload.empty())
+
+        const auto list = ConnectionList();
+        if (grouped)
         {
-            selection = visible.front();
+            std::vector<TerminalApp::ConnectionGroup> headers;
+            headers.reserve(groups.size());
+            for (auto& [key, members] : groups)
+            {
+                // Filters temporarily reveal matches without changing the saved state.
+                const auto collapsed = canToggle && _collapsedGroups.contains(key);
+                headers.push_back(winrt::make<ConnectionGroup>(key, std::move(members), collapsed, canToggle));
+            }
+            Windows::UI::Xaml::Data::CollectionViewSource source;
+            source.IsSourceGrouped(true);
+            source.ItemsPath(Windows::UI::Xaml::PropertyPath{ L"Items" });
+            source.Source(single_threaded_observable_vector<TerminalApp::ConnectionGroup>(std::move(headers)));
+            list.ItemsSource(source.View());
         }
-        // The observable projection also exposes IVector<IInspectable> to XAML.
-        list.ItemsSource(single_threaded_observable_vector<TerminalApp::ConnectionItem>(std::move(visible)));
-        list.SelectedItem(selection);
-        ConnectionCount().Text(to_hstring(list.Items().Size()) + L" 个连接");
-        ConnectionMessage().Text(list.Items().Size() ? L"双击或按 Enter 新开标签" : L"没有匹配的连接");
+        else
+        {
+            list.ItemsSource(single_threaded_observable_vector<TerminalApp::ConnectionItem>(std::move(flat)));
+        }
+        ConnectionCount().Text(to_hstring(count) + L" 个连接");
+        _selectVisibleConnection(selection, count != 0);
+    }
+
+    void ConnectionSidebar::_selectVisibleConnection(const TerminalApp::ConnectionItem& item, const bool hasMatches)
+    {
+        _pendingRemoval.clear();
+        const auto list = ConnectionList();
+        const auto items = list.Items();
+        uint32_t index;
+        if (item && items.IndexOf(item, index))
+        {
+            list.SelectedItem(item);
+        }
+        else
+        {
+            // Never substitute another connection for a saved profile that failed to load.
+            list.SelectedItem(items.Size() && _selectAfterReload.empty() ? items.GetAt(0) : nullptr);
+        }
+        ConnectionMessage().Text(items.Size() ? L"双击或按 Enter 新开标签" :
+                                 hasMatches ? L"展开分组以查看连接" : L"没有匹配的连接");
+    }
+
+    void ConnectionSidebar::GroupToggleClick(const Windows::Foundation::IInspectable& sender, const Windows::UI::Xaml::RoutedEventArgs&) try
+    {
+        const auto button = sender.as<Windows::UI::Xaml::Controls::Button>();
+        const auto group = button.DataContext().try_as<TerminalApp::ConnectionGroup>();
+        if (!group || !group.CanToggle())
+        {
+            return;
+        }
+        const auto keyboard = button.FocusState() == FocusState::Keyboard;
+        const auto selected = ConnectionList().SelectedItem().try_as<TerminalApp::ConnectionItem>();
+        const auto impl = get_self<ConnectionGroup>(group);
+        impl->Toggle();
+        if (group.Items().Size())
+        {
+            _collapsedGroups.erase(impl->Key());
+        }
+        else
+        {
+            _collapsedGroups.insert(impl->Key());
+        }
+        _selectVisibleConnection(selected, true);
+        // Selecting a fallback card can move keyboard focus to it. A second
+        // Enter should toggle the same header, never launch that connection.
+        if (keyboard && button.DataContext() == group)
+        {
+            button.Focus(FocusState::Keyboard);
+        }
+    }
+    catch (...)
+    {
+        ConnectionMessage().Text(L"无法切换分组，请重试。");
     }
 
     void ConnectionSidebar::_openConnection() try
@@ -941,7 +1123,8 @@ namespace winrt::TerminalApp::implementation
             self._refreshConnections();
         }));
         const auto enter = [weak = get_weak()](auto&&, const Windows::UI::Xaml::Input::KeyRoutedEventArgs& e) {
-            if (e.Key() == VirtualKey::Enter)
+            // Let header and inline buttons handle their own keyboard activation.
+            if (e.Key() == VirtualKey::Enter && !e.OriginalSource().try_as<Windows::UI::Xaml::Controls::Button>())
             {
                 e.Handled(true);
                 if (const auto self = weak.get())
@@ -952,7 +1135,10 @@ namespace winrt::TerminalApp::implementation
         };
         ConnectionSearch().KeyDown(enter);
         // ListViewItem handles Enter before it bubbles up to the list.
-        ConnectionList().PreviewKeyDown(enter);
+        ConnectionList().PreviewKeyDown([enter](const Windows::Foundation::IInspectable& sender, const Windows::UI::Xaml::Input::KeyRoutedEventArgs& e) {
+            enter(sender, e);
+            navigateGroups(sender.as<Windows::UI::Xaml::Controls::ListView>(), e);
+        });
         ConnectionList().DoubleTapped([weak = get_weak()](auto&&, const Windows::UI::Xaml::Input::DoubleTappedRoutedEventArgs& e) {
             if (const auto self = weak.get())
             {
@@ -961,7 +1147,8 @@ namespace winrt::TerminalApp::implementation
                 auto target = e.OriginalSource().try_as<Windows::UI::Xaml::DependencyObject>();
                 while (target && target != list)
                 {
-                    if (target.try_as<Windows::UI::Xaml::Controls::Button>())
+                    if (target.try_as<Windows::UI::Xaml::Controls::Button>() ||
+                        target.try_as<Windows::UI::Xaml::Controls::ListViewHeaderItem>())
                     {
                         e.Handled(true);
                         break;
