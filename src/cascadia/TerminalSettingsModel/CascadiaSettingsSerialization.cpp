@@ -280,7 +280,9 @@ void SettingsLoader::GenerateExtensionPackagesFromProfileGenerators()
 // 1. The default profile is a PowerShell 7+ one, if one was generated,
 //    and falls back to the standard PowerShell 5 profile otherwise.
 // 2. cmd.exe gets a localized name.
-void SettingsLoader::ApplyRuntimeInitialSettings()
+// 3. Portable installs get an editable theme without shipping a settings.json
+//    that could overwrite the user's settings when upgrading in place.
+void SettingsLoader::ApplyRuntimeInitialSettings(bool portable)
 {
     // 1.
     {
@@ -309,6 +311,31 @@ void SettingsLoader::ApplyRuntimeInitialSettings()
                 break;
             }
         }
+    }
+
+    if (portable)
+    {
+        const winrt::hstring name{ L"深空蓝" };
+        const auto scheme = winrt::make_self<ColorScheme>(name);
+        scheme->Background({ 0x0d, 0x14, 0x21, 0xff });
+        scheme->Foreground({ 0xe6, 0xea, 0xf2, 0xff });
+        scheme->SelectionBackground({ 0x2c, 0x41, 0x59, 0xff });
+        scheme->CursorColor({ 0x78, 0xae, 0xff, 0xff });
+        userSettings.colorSchemes.emplace(name, scheme);
+        const auto appearance = userSettings.baseLayerProfile->DefaultAppearance();
+        appearance.DarkColorSchemeName(name);
+        appearance.LightColorSchemeName(name);
+        userSettings.baseLayerProfile->FontInfo().FontFace(L"Cascadia Code");
+
+        const auto theme = winrt::make_self<Theme>(winrt::Windows::UI::Xaml::ElementTheme::Dark);
+        theme->Name(name);
+        winrt::get_self<WindowTheme>(theme->Window())->UseMica(true);
+        const auto row = winrt::make_self<TabRowTheme>();
+        row->Background(ThemeColor::FromColor({ 0x15, 0x1f, 0x30, 0xff }));
+        row->UnfocusedBackground(ThemeColor::FromColor(scheme->Background()));
+        theme->TabRow(*row);
+        userSettings.globals->AddTheme(*theme);
+        userSettings.globals->Theme(winrt::make<ThemePair>(name));
     }
 }
 
@@ -1297,7 +1324,7 @@ try
     // Doesn't run when there is a Release settings.json that exists
     if (firstTimeSetup && !releaseSettingExists)
     {
-        loader.ApplyRuntimeInitialSettings();
+        loader.ApplyRuntimeInitialSettings(IsPortableMode());
     }
 
     loader.MergeInboxIntoUserSettings();
