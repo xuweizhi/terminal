@@ -28,6 +28,7 @@ namespace SettingsModelUnitTests
         TEST_METHOD(ParseNullWindowTheme);
         TEST_METHOD(ParseThemeWithNullThemeColor);
         TEST_METHOD(InvalidCurrentTheme);
+        TEST_METHOD(PortableFirstRunAppearance);
 
         static Core::Color rgb(uint8_t r, uint8_t g, uint8_t b) noexcept
         {
@@ -38,6 +39,39 @@ namespace SettingsModelUnitTests
             return Core::Color{ r, g, b, a };
         }
     };
+
+    void ThemeTests::PortableFirstRunAppearance()
+    {
+        const auto defaults = LoadStringResource(IDR_DEFAULTS);
+        const auto initial = LoadStringResource(IDR_USER_DEFAULTS);
+        for (const bool portable : { false, true })
+        {
+            SettingsLoader loader{ initial, defaults };
+            loader.ApplyRuntimeInitialSettings(portable);
+            loader.MergeInboxIntoUserSettings();
+            loader.FinalizeLayering();
+            const auto settings = winrt::make_self<CascadiaSettings>(std::move(loader));
+            const auto globals = settings->GlobalSettings();
+            const auto theme = globals.CurrentTheme(settings->WindowSettingsDefaults());
+            const auto appearance = settings->ProfileDefaults().DefaultAppearance();
+            VERIFY_ARE_EQUAL(portable, globals.Themes().HasKey(L"深空蓝"));
+            VERIFY_ARE_EQUAL(portable, globals.ColorSchemes().HasKey(L"深空蓝"));
+            if (portable)
+            {
+                VERIFY_ARE_EQUAL(L"深空蓝", theme.Name());
+                VERIFY_ARE_EQUAL(winrt::Windows::UI::Xaml::ElementTheme::Dark, theme.RequestedTheme());
+                VERIFY_ARE_EQUAL(L"深空蓝", appearance.DarkColorSchemeName());
+                VERIFY_ARE_EQUAL(L"深空蓝", appearance.LightColorSchemeName());
+                VERIFY_ARE_EQUAL(rgb(0x0d, 0x14, 0x21), globals.ColorSchemes().Lookup(L"深空蓝").Background());
+                VERIFY_ARE_EQUAL(L"Cascadia Code", settings->ProfileDefaults().FontInfo().FontFace());
+            }
+            else
+            {
+                const auto inbox = winrt::make_self<CascadiaSettings>(initial, defaults);
+                VERIFY_ARE_EQUAL(inbox->GlobalSettings().CurrentTheme(inbox->WindowSettingsDefaults()).Name(), theme.Name());
+            }
+        }
+    }
 
     void ThemeTests::ParseSimpleTheme()
     {

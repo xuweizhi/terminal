@@ -3,6 +3,16 @@
 
 namespace TerminalApp
 {
+    runtimeclass ConnectionItem : Windows.Foundation.IStringable
+    {
+        String Id { get; };
+        String Label { get; };
+        String Detail { get; };
+        String Glyph { get; };
+        Boolean IsSsh { get; };
+        Boolean IsFavorite { get; };
+    }
+
     [default_interface] runtimeclass ConnectionSidebar : Windows.UI.Xaml.Controls.UserControl
     {
         ConnectionSidebar();

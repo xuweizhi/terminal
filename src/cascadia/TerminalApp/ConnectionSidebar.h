@@ -11,16 +11,38 @@ namespace TerminalConnections
 {
     struct KeyConfig;
 }
+#include "ConnectionItem.g.h"
 #include "ConnectionSidebar.g.h"
 
 namespace winrt::TerminalApp::implementation
 {
+    // Immutable display data. Never bind a profile, command line or project
+    // environment to a visual that can be recycled for a different connection.
+    struct ConnectionItem : ConnectionItemT<ConnectionItem>
+    {
+        ConnectionItem(const hstring& id, const hstring& label, const hstring& detail, bool ssh, bool favorite) :
+            _id{ id }, _label{ label }, _detail{ detail }, _ssh{ ssh }, _favorite{ favorite } {}
+
+        hstring Id() const noexcept { return _id; }
+        hstring Label() const noexcept { return _label; }
+        hstring Detail() const noexcept { return _detail; }
+        bool IsSsh() const noexcept { return _ssh; }
+        bool IsFavorite() const noexcept { return _favorite; }
+        hstring Glyph() const { return _ssh ? L"\uE968" : L"\uE756"; }
+        hstring ToString() const { return _label + L"，" + _detail + (_favorite ? L"，已收藏" : L""); }
+
+    private:
+        hstring _id, _label, _detail;
+        bool _ssh, _favorite;
+    };
+
     struct ConnectionSidebar : ConnectionSidebarT<ConnectionSidebar>
     {
         ConnectionSidebar();
         void SetSettings(const Microsoft::Terminal::Settings::Model::CascadiaSettings& settings);
 
         hstring GroupForProfile(const guid& id) const;
+        void RowActionClick(const Windows::Foundation::IInspectable& sender, const Windows::UI::Xaml::RoutedEventArgs&);
 
         std::function<bool(const hstring&)> Launch;
         std::function<void()> FocusTerminal;
@@ -29,10 +51,9 @@ namespace winrt::TerminalApp::implementation
     private:
         struct Row
         {
-            hstring id;
-            hstring label;
+            TerminalApp::ConnectionItem item;
             hstring group;
-            bool favorite;
+            hstring searchText;
             double last;
         };
 
@@ -100,7 +121,6 @@ namespace winrt::TerminalApp::implementation
         std::map<hstring, std::pair<hstring, bool>> _groupHints;
         std::map<hstring, hstring> _profileGroups;
         std::vector<Row> _rows;
-        std::vector<hstring> _connectionIds;
     };
 }
 
