@@ -8,9 +8,11 @@
 #include <wincrypt.h>
 #include <libssh2.h>
 #include <libssh2_sftp.h>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -63,6 +65,16 @@ namespace TerminalConnections
         {
             std::string name;
             bool folder;
+            std::optional<uint64_t> size;
+            std::optional<uint32_t> modified;
+        };
+
+        // One transfer, one writer. The UI samples these counters independently
+        // of the network loop, even when the server does not provide a size.
+        struct Progress
+        {
+            std::atomic<uint64_t> total{};
+            std::atomic<uint64_t> bytes{};
         };
 
         SftpClient() = default;
@@ -226,14 +238,29 @@ namespace TerminalConnections
                     continue;
                 }
                 check(entries.size() < 10000, "directory limit");
-                entries.push_back({ std::move(name), (attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS) && LIBSSH2_SFTP_S_ISDIR(attrs.permissions) });
+                Entry entry{ std::move(name), (attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS) && LIBSSH2_SFTP_S_ISDIR(attrs.permissions), {}, {} };
+                if (attrs.flags & LIBSSH2_SFTP_ATTR_SIZE)
+                {
+                    entry.size = attrs.filesize;
+                }
+                if (attrs.flags & LIBSSH2_SFTP_ATTR_ACMODTIME)
+                {
+                    entry.modified = attrs.mtime;
+                }
+                entries.emplace_back(std::move(entry));
             }
         }
 
-        void upload(const std::filesystem::path& local, const std::string& remote)
+        void upload(const std::filesystem::path& local, const std::string& remote, Progress* progress = nullptr)
         {
             std::ifstream input(local, std::ios::binary);
             check(_sftp && input && std::filesystem::is_regular_file(local), "local file");
+            if (progress)
+            {
+                std::error_code ec;
+                const auto size = std::filesystem::file_size(local, ec);
+                progress->total = ec ? 0 : size;
+            }
             Handle file{ libssh2_sftp_open(_sftp, remote.c_str(), LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_EXCL, 0600), libssh2_sftp_close_handle };
             check(!!file, "remote create");
             try
@@ -247,6 +274,10 @@ namespace TerminalConnections
                         const auto n = libssh2_sftp_write(file.get(), bytes.data(), bytes.size());
                         check(n > 0 && static_cast<size_t>(n) <= bytes.size(), "upload");
                         bytes.remove_prefix(static_cast<size_t>(n));
+                        if (progress)
+                        {
+                            progress->bytes += static_cast<uint64_t>(n);
+                        }
                     }
                 }
                 check(input.eof() && !input.bad(), "local read");
@@ -260,7 +291,7 @@ namespace TerminalConnections
             }
         }
 
-        void download(const std::string& remote, const std::filesystem::path& local)
+        void download(const std::string& remote, const std::filesystem::path& local, Progress* progress = nullptr)
         {
             check(_sftp != nullptr, "state");
             Handle file{ libssh2_sftp_open(_sftp, remote.c_str(), LIBSSH2_FXF_READ, 0), libssh2_sftp_close_handle };
@@ -270,6 +301,10 @@ namespace TerminalConnections
             LIBSSH2_SFTP_ATTRIBUTES attrs{};
             const bool hasSize = libssh2_sftp_fstat(file.get(), &attrs) == 0 && (attrs.flags & LIBSSH2_SFTP_ATTR_SIZE) != 0;
             auto remaining = attrs.filesize;
+            if (progress)
+            {
+                progress->total = hasSize ? remaining : 0;
+            }
             const auto output = CreateFileW(local.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
             check(output != INVALID_HANDLE_VALUE, "local create");
             try
@@ -292,6 +327,10 @@ namespace TerminalConnections
                     }
                     DWORD written{};
                     check(WriteFile(output, buffer, static_cast<DWORD>(n), &written, nullptr) && written == static_cast<DWORD>(n), "local write");
+                    if (progress)
+                    {
+                        progress->bytes += written;
+                    }
                 }
                 check(FlushFileBuffers(output) != 0, "flush");
             }

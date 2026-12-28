@@ -5,6 +5,7 @@
 <UserControl x:Class="TerminalApp.ConnectionSidebar"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
              xmlns:local="using:TerminalApp">
     <UserControl.Resources>
         <Style x:Key="SidebarAction" TargetType="Button">
@@ -116,6 +117,78 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+        <Style x:Key="ToolTab" TargetType="RadioButton">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid x:Name="TabSurface" Background="Transparent" CornerRadius="5">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="TabSurface.Background" Value="{ThemeResource M4SidebarCardHover}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed" />
+                                </VisualStateGroup>
+                                <VisualStateGroup x:Name="CheckStates">
+                                    <VisualState x:Name="Unchecked" />
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="TabSelection.Visibility" Value="Visible" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="TabSelection" Background="{ThemeResource M4SidebarCardSelected}"
+                                    CornerRadius="5" Visibility="Collapsed">
+                                <Border Width="20" Height="2" VerticalAlignment="Bottom" CornerRadius="1"
+                                        Background="{ThemeResource M4SidebarAccentBar}" />
+                            </Border>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Content="{TemplateBinding Content}" Foreground="{ThemeResource M4SidebarForeground}" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="FeedbackBar" TargetType="Grid">
+            <Setter Property="Background" Value="{ThemeResource M4SidebarCardBackground}" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="9,7" />
+            <Setter Property="Visibility" Value="Collapsed" />
+        </Style>
+        <Style x:Key="FeedbackGlyph" TargetType="FontIcon">
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Foreground" Value="{ThemeResource M4SidebarForeground}" />
+            <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
+        </Style>
+        <Style x:Key="FeedbackText" TargetType="TextBlock">
+            <Setter Property="Margin" Value="22,0,0,0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{ThemeResource M4SidebarForeground}" />
+        </Style>
+        <Style x:Key="ToolHint" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{ThemeResource M4SidebarMutedForeground}" />
+        </Style>
+        <Style x:Key="ToolRow" TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="6,3" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
         </Style>
     </UserControl.Resources>
     <Grid Background="{ThemeResource M4SidebarBackground}"
@@ -295,56 +368,189 @@
                     </Grid>
                 </StackPanel>
             </Grid>
-            <ScrollViewer x:Name="ToolPanel" Visibility="Collapsed">
-                <StackPanel Padding="0,0,6,0" Spacing="9">
-                    <TextBlock x:Name="ToolTarget" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <Button x:Name="ToolSftp" Content="右侧打开 SFTP 命令行" />
-                    <TextBlock Text="使用 ls、get、put 浏览和传输文件。认证由 OpenSSH 处理。" FontSize="12" TextWrapping="Wrap" />
-                    <TextBlock Text="本地端口转发" FontWeight="SemiBold" />
-                    <ComboBox x:Name="ForwardList" HorizontalAlignment="Stretch" PlaceholderText="选择已保存的规则" />
-                    <TextBox x:Name="ToolLocal" Header="本机端口 (127.0.0.1)" MaxLength="5" />
-                    <TextBox x:Name="ToolHost" Header="目标主机（从 SSH 服务器访问）" MaxLength="253" />
-                    <TextBox x:Name="ToolRemote" Header="目标端口" MaxLength="5" />
-                    <CheckBox x:Name="ForwardShared" Content="应用到整个分组" />
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Button x:Name="ForwardSave" Content="保存规则" />
-                        <Button x:Name="ForwardRemove" Content="删除规则" />
-                    </StackPanel>
-                    <TextBlock x:Name="ForwardMessage" TextWrapping="Wrap" />
-                    <Button x:Name="ToolTunnel" Content="在新标签启动转发" />
-                    <TextBlock Text="关闭转发标签即可停止。" FontSize="12" />
-                    <TextBlock x:Name="ForwardState" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                    <TextBlock x:Name="ToolStatus" TextWrapping="Wrap" />
-                    <PasswordBox x:Name="ToolPassword" Header="SFTP 密码（仅用于已绑定的指纹）" MaxLength="2048" PasswordRevealMode="Hidden" />
-                    <StackPanel Orientation="Horizontal" Spacing="5">
-                        <Button x:Name="ToolSave" Content="加密保存" />
-                        <Button x:Name="ToolErase" Content="移除凭证" />
-                    </StackPanel>
-                    <TextBlock x:Name="ToolMessage" TextWrapping="Wrap" />
-                    <TextBlock Text="SFTP 文件管理" FontWeight="SemiBold" />
-                    <Button x:Name="FileKey" Content="使用 SSH 配置中的密钥" />
-                    <TextBox x:Name="FileHost" Header="实际主机（直连）" MaxLength="255" />
-                    <TextBox x:Name="FilePort" Header="SSH 端口" MaxLength="5" />
-                    <TextBox x:Name="FileUser" Header="用户名" MaxLength="128" />
-                    <TextBox x:Name="FilePin" Header="可信主机指纹" PlaceholderText="SHA256:…" MaxLength="50" />
-                    <TextBlock Text="核对并填写可信指纹。可选择密钥或保存密码。仅支持直连，密钥选择仅本次有效。" FontSize="12" TextWrapping="Wrap" />
-                    <TextBox x:Name="RemotePath" Header="远程目录" Text="/" />
-                    <StackPanel Orientation="Horizontal" Spacing="5">
-                        <Button x:Name="FileList" Content="读取目录" />
-                        <Button x:Name="FileUp" Content="上一级" />
-                    </StackPanel>
-                    <ListView x:Name="RemoteFiles" Height="190" AutomationProperties.Name="远程文件" />
-                    <TextBox x:Name="LocalPath" Header="本地完整文件路径" PlaceholderText="含文件名，不覆盖已有文件" />
-                    <StackPanel Orientation="Horizontal" Spacing="5">
-                        <Button x:Name="FilePut" Content="上传" />
-                        <Button x:Name="FileGet" Content="下载" />
-                        <Button x:Name="FileClear" Content="清队列" />
-                    </StackPanel>
-                    <TextBlock x:Name="TransferState" TextWrapping="Wrap" />
-                    <ListView x:Name="TransferLog" MaxHeight="130" AutomationProperties.Name="传输记录" />
-                    <Button x:Name="ToolBack" Content="返回连接" />
+            <Grid RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <StackPanel Spacing="8" Visibility="{Binding Visibility, ElementName=ToolPanel}">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ToolTarget" VerticalAlignment="Center" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource M4SidebarForeground}" TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="ToolBack" Grid.Column="1" Content="返回连接" Style="{StaticResource SidebarAction}" />
+                    </Grid>
+                    <Grid Padding="3" Background="{ThemeResource M4SidebarCardBackground}" ColumnSpacing="3" CornerRadius="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <RadioButton x:Name="CredentialTab" Content="凭证" Style="{StaticResource ToolTab}" />
+                        <RadioButton x:Name="ForwardTab" Grid.Column="1" Content="端口转发" Style="{StaticResource ToolTab}" />
+                        <RadioButton x:Name="SftpTab" Grid.Column="2" Content="SFTP" Style="{StaticResource ToolTab}" />
+                    </Grid>
+                    <Grid x:Name="ToolFeedback" Style="{StaticResource FeedbackBar}">
+                        <FontIcon x:Name="ToolIcon" Style="{StaticResource FeedbackGlyph}" />
+                        <TextBlock x:Name="ToolMessage" AutomationProperties.LiveSetting="Polite" Style="{StaticResource FeedbackText}" />
+                    </Grid>
                 </StackPanel>
-            </ScrollViewer>
+                <ScrollViewer x:Name="ToolPanel" Grid.Row="1" Visibility="Collapsed">
+                    <Grid Padding="0,0,6,0">
+                        <StackPanel x:Name="CredentialSection" Spacing="9" Visibility="Collapsed">
+                            <TextBlock x:Name="ToolStatus" FontWeight="SemiBold" Foreground="{ThemeResource M4SidebarForeground}" TextWrapping="Wrap" />
+                            <Button x:Name="FileKey" HorizontalAlignment="Stretch" Content="使用 SSH 配置中的密钥" />
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="86" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="FileHost" Header="实际主机（直连）" MaxLength="255" />
+                                <TextBox x:Name="FilePort" Grid.Column="1" Header="SSH 端口" MaxLength="5" />
+                            </Grid>
+                            <TextBox x:Name="FileUser" Header="用户名" MaxLength="128" />
+                            <TextBox x:Name="FilePin" Header="可信主机指纹" MaxLength="50" PlaceholderText="SHA256:…" />
+                            <TextBlock Style="{StaticResource ToolHint}" Text="请核对并填写可信指纹。SFTP 仅支持直连，选择的密钥仅本次有效。" />
+                            <PasswordBox x:Name="ToolPassword" Header="SFTP 密码（仅用于已绑定的指纹）"
+                                         MaxLength="2048" PasswordRevealMode="Hidden" />
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="ToolSave" HorizontalAlignment="Stretch" Content="加密保存" Style="{ThemeResource AccentButtonStyle}" />
+                                <Button x:Name="ToolErase" Grid.Column="1" HorizontalAlignment="Stretch" Content="移除凭证" />
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel x:Name="ForwardSection" Spacing="9" Visibility="Collapsed">
+                            <TextBlock FontWeight="SemiBold" Foreground="{ThemeResource M4SidebarForeground}" Text="本地端口转发" />
+                            <ComboBox x:Name="ForwardList" HorizontalAlignment="Stretch" PlaceholderText="选择已保存的规则" />
+                            <TextBox x:Name="ToolLocal" Header="本机端口 (127.0.0.1)" MaxLength="5" />
+                            <TextBox x:Name="ToolHost" Header="目标主机（从 SSH 服务器访问）" MaxLength="253" />
+                            <TextBox x:Name="ToolRemote" Header="目标端口" MaxLength="5" />
+                            <CheckBox x:Name="ForwardShared" Content="应用到整个分组" />
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="ForwardSave" HorizontalAlignment="Stretch" Content="保存规则" />
+                                <Button x:Name="ForwardRemove" Grid.Column="1" HorizontalAlignment="Stretch" Content="删除规则" />
+                            </Grid>
+                            <Grid x:Name="ForwardFeedback" Style="{StaticResource FeedbackBar}">
+                                <FontIcon x:Name="ForwardIcon" Style="{StaticResource FeedbackGlyph}" />
+                                <TextBlock x:Name="ForwardMessage" AutomationProperties.LiveSetting="Polite" Style="{StaticResource FeedbackText}" />
+                            </Grid>
+                            <Button x:Name="ToolTunnel" HorizontalAlignment="Stretch" Content="在新标签启动转发" Style="{ThemeResource AccentButtonStyle}" />
+                            <TextBlock Style="{StaticResource ToolHint}" Text="关闭转发标签即可停止。" />
+                            <TextBlock x:Name="ForwardState" AutomationProperties.LiveSetting="Polite"
+                                       IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel x:Name="SftpSection" Spacing="8" Visibility="Collapsed">
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{ThemeResource M4SidebarForeground}" Text="远程目录" />
+                                <Button x:Name="ToolSftp" Grid.Column="1" Content="右侧打开 SFTP 命令行"
+                                        Style="{StaticResource SidebarAction}" ToolTipService.ToolTip="由 OpenSSH 认证，用 ls、get、put 浏览和传输文件。" />
+                            </Grid>
+                            <Grid x:Name="PathBar" Padding="3,0" Background="{ThemeResource M4SidebarCardBackground}" CornerRadius="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <muxc:BreadcrumbBar x:Name="RemoteBreadcrumbs" AutomationProperties.Name="远程目录">
+                                    <muxc:BreadcrumbBar.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock MaxWidth="120" Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding}" />
+                                        </DataTemplate>
+                                    </muxc:BreadcrumbBar.ItemTemplate>
+                                </muxc:BreadcrumbBar>
+                                <Button x:Name="EditRemotePath" Grid.Column="1" Width="32" AutomationProperties.Name="编辑远程路径"
+                                        Style="{StaticResource SidebarAction}" ToolTipService.ToolTip="编辑远程路径">
+                                    <FontIcon FontSize="14" Glyph="&#xE70F;" />
+                                </Button>
+                            </Grid>
+                            <TextBox x:Name="RemotePath" AutomationProperties.Name="远程目录" PlaceholderText="输入绝对路径，按 Enter 读取"
+                                     Text="/" Visibility="Collapsed" />
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="FileList" HorizontalAlignment="Stretch" Content="读取目录" Style="{ThemeResource AccentButtonStyle}" />
+                                <Button x:Name="FileUp" Grid.Column="1" HorizontalAlignment="Stretch" Content="上一级" />
+                            </Grid>
+                            <ListView x:Name="RemoteFiles" Height="205" AutomationProperties.Name="远程文件"
+                                      Background="{ThemeResource M4SidebarCardBackground}" CornerRadius="6"
+                                      ItemContainerStyle="{StaticResource ToolRow}" ScrollViewer.HorizontalScrollMode="Disabled">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="local:RemoteFileItem">
+                                        <Grid ColumnSpacing="8" AutomationProperties.Name="{x:Bind ToString()}" ToolTipService.ToolTip="{x:Bind Name}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon FontSize="16" Glyph="{x:Bind Glyph}" />
+                                            <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                                                <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                                <Grid ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock FontSize="12" Text="{x:Bind SizeText}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Column="1" FontSize="12" Text="{x:Bind ModifiedText}" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <TextBox x:Name="LocalPath" Header="本地完整文件路径" PlaceholderText="含文件名，不覆盖已有文件" />
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="FilePut" HorizontalAlignment="Stretch" Content="上传" />
+                                <Button x:Name="FileGet" Grid.Column="1" HorizontalAlignment="Stretch" Content="下载" />
+                                <Button x:Name="FileClear" Grid.Column="2" HorizontalAlignment="Stretch" Content="清队列" />
+                            </Grid>
+                            <ProgressBar x:Name="TransferProgress" Height="4" AutomationProperties.Name="SFTP 进度"
+                                         Foreground="{ThemeResource M4SidebarAccentBar}" Visibility="Collapsed" />
+                            <Grid x:Name="TransferFeedback" Style="{StaticResource FeedbackBar}">
+                                <FontIcon x:Name="TransferIcon" Style="{StaticResource FeedbackGlyph}" />
+                                <TextBlock x:Name="TransferState" AutomationProperties.LiveSetting="Polite" Style="{StaticResource FeedbackText}" />
+                            </Grid>
+                            <ListView x:Name="TransferLog" MaxHeight="138" AutomationProperties.Name="传输记录"
+                                      ItemContainerStyle="{StaticResource ToolRow}" ScrollViewer.HorizontalScrollMode="Disabled">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="local:TransferRecord">
+                                        <Grid ColumnSpacing="8" AutomationProperties.Name="{x:Bind ToString()}" ToolTipService.ToolTip="{x:Bind ToString()}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="20" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon FontSize="15" Glyph="{x:Bind Glyph}" />
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock FontSize="13" Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock FontSize="12" Text="{x:Bind Detail}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+            </Grid>
             <ScrollViewer x:Name="ConnectionEditor" Visibility="Collapsed">
                 <StackPanel Padding="0,0,6,0" Spacing="8">
                     <TextBlock x:Name="EditorHeading" FontWeight="SemiBold" />
