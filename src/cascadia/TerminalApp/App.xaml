@@ -187,6 +187,17 @@
                             <SolidColorBrush x:Key="TabViewBackground"
                                              Color="#2e2e2e" />
 
+                            <SolidColorBrush x:Key="M4SidebarBackground" Color="#151F30" />
+                            <SolidColorBrush x:Key="M4SidebarCardBackground" Color="#1B2739" />
+                            <SolidColorBrush x:Key="M4SidebarCardHover" Color="#243349" />
+                            <SolidColorBrush x:Key="M4SidebarCardSelected" Color="#2C4159" />
+                            <SolidColorBrush x:Key="M4SidebarForeground" Color="#E6EAF2" />
+                            <SolidColorBrush x:Key="M4SidebarMutedForeground" Color="#8B97AB" />
+                            <SolidColorBrush x:Key="M4SidebarAccentBar" Color="#78AEFF" />
+                            <SolidColorBrush x:Key="M4SidebarOnAccent" Color="#0D1421" />
+                            <SolidColorBrush x:Key="M4SidebarDivider" Color="#243349" />
+                            <SolidColorBrush x:Key="M4SidebarActiveDetail" Color="#B7C8E0" />
+
                             <StaticResource x:Key="UnfocusedBorderBrush"
                                             ResourceKey="TabViewBackground" />
 
@@ -205,6 +216,17 @@
                             -->
                             <SolidColorBrush x:Key="TabViewBackground"
                                              Color="#e8e8e8" />
+
+                            <SolidColorBrush x:Key="M4SidebarBackground" Color="#F3F5F8" />
+                            <SolidColorBrush x:Key="M4SidebarCardBackground" Color="#FFFFFF" />
+                            <SolidColorBrush x:Key="M4SidebarCardHover" Color="#E4E9F2" />
+                            <SolidColorBrush x:Key="M4SidebarCardSelected" Color="#D8E1F0" />
+                            <SolidColorBrush x:Key="M4SidebarForeground" Color="#1B2230" />
+                            <SolidColorBrush x:Key="M4SidebarMutedForeground" Color="#5A6779" />
+                            <SolidColorBrush x:Key="M4SidebarAccentBar" Color="#185ABD" />
+                            <SolidColorBrush x:Key="M4SidebarOnAccent" Color="#FFFFFF" />
+                            <SolidColorBrush x:Key="M4SidebarDivider" Color="#D5DCE8" />
+                            <SolidColorBrush x:Key="M4SidebarActiveDetail" Color="#445269" />
 
                             <StaticResource x:Key="UnfocusedBorderBrush"
                                             ResourceKey="TabViewBackground" />
@@ -231,6 +253,17 @@
                             -->
                             <StaticResource x:Key="TabViewBackground"
                                             ResourceKey="SystemColorButtonFaceColorBrush" />
+
+                            <StaticResource x:Key="M4SidebarBackground" ResourceKey="SystemColorWindowColorBrush" />
+                            <StaticResource x:Key="M4SidebarCardBackground" ResourceKey="SystemColorWindowColorBrush" />
+                            <StaticResource x:Key="M4SidebarCardHover" ResourceKey="SystemColorWindowColorBrush" />
+                            <StaticResource x:Key="M4SidebarCardSelected" ResourceKey="SystemColorWindowColorBrush" />
+                            <StaticResource x:Key="M4SidebarForeground" ResourceKey="SystemColorWindowTextColorBrush" />
+                            <StaticResource x:Key="M4SidebarMutedForeground" ResourceKey="SystemColorWindowTextColorBrush" />
+                            <StaticResource x:Key="M4SidebarAccentBar" ResourceKey="SystemColorHighlightColorBrush" />
+                            <StaticResource x:Key="M4SidebarOnAccent" ResourceKey="SystemColorHighlightTextColorBrush" />
+                            <StaticResource x:Key="M4SidebarDivider" ResourceKey="SystemColorWindowTextColorBrush" />
+                            <StaticResource x:Key="M4SidebarActiveDetail" ResourceKey="SystemColorWindowTextColorBrush" />
 
                             <StaticResource x:Key="SettingsUiTabBrush"
                                             ResourceKey="SystemControlBackgroundBaseLowBrush" />

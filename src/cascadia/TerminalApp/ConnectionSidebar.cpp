@@ -156,6 +156,7 @@ namespace winrt::TerminalApp::implementation
         _rows.clear();
         _connectionIds.clear();
         ConnectionList().Items().Clear();
+        ConnectionCount().Text(L"");
         ConnectionMessage().Text(L"无法读取 connections.json，请检查文件格式。");
     }
 
@@ -184,6 +185,7 @@ namespace winrt::TerminalApp::implementation
             list.Items().Append(box_value(row.favorite ? L"★ " + row.label : row.label));
         }
         list.SelectedIndex(_connectionIds.empty() ? -1 : selection);
+        ConnectionCount().Text(to_hstring(list.Items().Size()) + L" 个连接");
         ConnectionMessage().Text(_connectionIds.empty() ? L"没有匹配的连接" : L"双击或按 Enter 新开标签");
     }
 
@@ -1212,6 +1214,7 @@ namespace winrt::TerminalApp::implementation
             _rows.clear();
             _connectionIds.clear();
             ConnectionList().Items().Clear();
+            ConnectionCount().Text(L"");
             ConnectionMessage().Text(L"正在更新连接…");
         }
         reloadSettings();
